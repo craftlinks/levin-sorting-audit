@@ -1,6 +1,6 @@
 # Sorting Out the Hype: A Code-Level Audit of Levin et al. (2024)
 
-**Live article:** https://craftlinks.github.io/levin-sorting-audit/
+**Live article:** https://www.craftlinks.art/levin-sorting-audit/
 
 A line-by-line code audit and controlled experimental investigation of:
 
