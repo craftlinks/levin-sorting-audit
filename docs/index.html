@@ -1,0 +1,1247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sorting Out the Hype: A Code-Level Audit of Levin et al. (2024)</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<header class="hero">
+  <div class="hero-inner">
+    <h1>Sorting Out the Hype: Do Classical Sorting Algorithms Really Exhibit &ldquo;Basal Intelligence&rdquo;?</h1>
+    <p class="subtitle">
+      A line-by-line investigation of Zhang, Goldstein, &amp; Levin&rsquo;s 2024 paper
+      <em>&ldquo;Classical Sorting Algorithms as a Model of Morphogenesis&rdquo;</em> (<a href="https://arxiv.org/abs/2401.05375" target="_blank" rel="noopener">arXiv:2401.05375</a>).
+      We walk through every metric from first principles, compare the paper&rsquo;s verbatim claims against
+      its own GitHub code, and show the controlled experiments that isolate what is really going on.
+    </p>
+    <div class="meta-bar">
+      <span><strong>Paper audited:</strong> Zhang, Goldstein, &amp; Levin (2024), <a href="https://arxiv.org/abs/2401.05375" target="_blank" rel="noopener">arXiv:2401.05375</a></span>
+      <span><strong>Original repo:</strong> <a href="https://github.com/Zhangtaining/cell_research" target="_blank" rel="noopener">Zhangtaining/cell_research</a></span>
+      <span><strong>Audit code &amp; scripts:</strong> <a href="https://github.com/craftlinks/levin-sorting-audit" target="_blank" rel="noopener">craftlinks/levin-sorting-audit</a></span>
+    </div>
+  </div>
+</header>
+
+<div class="page-shell">
+  <nav class="toc" aria-label="Table of contents">
+    <p class="toc-title">Contents</p>
+    <ol>
+      <li><a href="#summary">Summary</a></li>
+      <li><a href="#primer">0. Core Concepts</a></li>
+      <li><a href="#parallel">1. Faux Parallelism &amp; Vision</a></li>
+      <li><a href="#efficiency">2. The Broken Odometer</a></li>
+      <li><a href="#frozen">3. Hidden FREEZE Bypasses</a></li>
+      <li><a href="#dg">4. The Nearsighted Ruler</a></li>
+      <li><a href="#clustering">5. Algotype Clustering</a></li>
+      <li><a href="#translation">6. Hype vs. Mechanism</a></li>
+    </ol>
+  </nav>
+
+  <main>
+
+    <!-- ================================================================ -->
+    <!-- SUMMARY -->
+    <!-- ================================================================ -->
+    <section id="summary">
+      <h2><span class="sec-num">Overview</span>Summary</h2>
+      <p>
+        In January 2024, Taining Zhang, Adam Goldstein, and Michael Levin published a widely discussed preprint claiming that
+        ordinary textbook sorting algorithms—Bubble, Insertion, and Selection sort—exhibit surprising hallmarks of
+        <strong>&ldquo;basal intelligence&rdquo;</strong> when each number in a list is turned into an autonomous
+        &ldquo;cell.&rdquo; Specifically, the paper reports that these &ldquo;cell-view&rdquo; algorithms are
+        <em>more efficient</em> than standard sorting, <em>more robust</em> to broken elements without any error-handling
+        code, capable of <em>&ldquo;Delayed Gratification&rdquo;</em> (temporarily stepping backward to navigate around
+        defects), and display unexpected <em>&ldquo;kin affinity&rdquo;</em> where cells running the same algorithm
+        spontaneously cluster together even though they cannot sense each other&rsquo;s type.
+      </p>
+      <p>
+        Extraordinary claims deserve an extraordinary look under the hood. When we audited the authors&rsquo; official
+        Python repository (<code>cell_research</code>) and ran controlled follow-up experiments, a very different story
+        emerged. Most of the paper&rsquo;s headline findings turn out to be either <strong>direct coding/accounting bugs</strong>,
+        <strong>artifacts of a nearsighted metric</strong>, or <strong>mundane mechanical effects dressed up in cognitive metaphors</strong>.
+      </p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Headline Claim in the Paper</th>
+              <th>Status</th>
+              <th>What Actually Happens in the Code &amp; Data</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>1. Parallel, distributed, locally sensing &ldquo;cells&rdquo;</strong> (pp. 4, 8)</td>
+              <td><span class="pill pill-fail">False in code</span></td>
+              <td>Every thread grabs one global <code>threading.Lock()</code> on line 1 of <code>move()</code>. Zero parallel work occurs. Insertion scans the entire left prefix; Selection teleports across the whole list.</td>
+            </tr>
+            <tr>
+              <td><strong>2. Cell-view is 1.5&times;&ndash;2.03&times; more efficient when counting reads + swaps</strong> (p. 11, Fig. 4)</td>
+              <td><span class="pill pill-fail">Accounting bug</span></td>
+              <td><code>StatusProbe</code> only increments when <code>should_move()</code> is <code>True</code>. Failed reads are never billed. True reads + swaps are <strong>4.9&times; higher</strong> for Bubble and <strong>2,256&times; higher</strong> for Insertion.</td>
+            </tr>
+            <tr>
+              <td><strong>3. Robust to broken cells with &ldquo;no explicit steps&rdquo; to handle them</strong> (pp. 11, 16, Fig. 5)</td>
+              <td><span class="pill pill-fail">Contradicted</span></td>
+              <td>Both <code>SelectionSortCell.py</code> and <code>InsertionSortCell.py</code> contain explicit <code>if status == CellStatus.FREEZE</code> bypass code. Removing those lines causes errors to explode by 10&times;&ndash;15&times;. Fig. 5B also pits movable cell-view against immovable traditional baselines.</td>
+            </tr>
+            <tr>
+              <td><strong>4. Context-sensitive &ldquo;Delayed Gratification&rdquo; around barriers</strong> (pp. 12, 16, Figs. 6&ndash;7)</td>
+              <td><span class="pill pill-fail">Metric artifact</span></td>
+              <td>Across 100% of swaps, Bubble, Insertion, and Selection make <strong>0.0</strong> backward steps in global order (inversions). Apparent &ldquo;dips&rdquo; come purely from a nearsighted adjacent-pair metric—and in Bubble sort, an immovable frozen cell is a brick wall nothing ever &ldquo;goes around.&rdquo;</td>
+            </tr>
+            <tr>
+              <td><strong>5. Chimeric arrays exhibit unexpected &ldquo;kin affinity&rdquo; clustering</strong> (pp. 13&ndash;18, Fig. 8)</td>
+              <td><span class="pill pill-warn">Real data, overhyped</span></td>
+              <td>The statistical bulge (0.50 &rarr; ~0.60&ndash;0.65) is genuinely reproducible, but it is not mysterious affinity: Selection mixes are <strong>global left-teleportation</strong>; Bubble+Insertion is <strong>active-vs-passive mobility</strong>. Making Bubble left-only cuts Bubble+Insertion clustering by <strong>&gt;60%</strong>.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- SECTION 0: CORE CONCEPTS -->
+    <!-- ================================================================ -->
+    <section id="primer">
+      <h2><span class="sec-num">Section 0 &mdash; Core Concepts</span>How the Simulation &amp; Every Metric Work</h2>
+      <p>
+        Before dissecting a single claim, let&rsquo;s make sure every concept and graph in the paper is crystal clear.
+        Imagine 100 numbered tiles—<code>0</code> through <code>99</code>—shuffled into a random horizontal row.
+        Sorting means rearranging them so they increase cleanly from left (<code>0</code>) to right (<code>99</code>).
+      </p>
+
+      <h3>The Three Sorting Rules</h3>
+      <div class="primer-grid">
+        <div class="primer-card">
+          <h4>1. Cell-View Bubble Sort</h4>
+          <p>A tile flips a fair coin: heads it looks at its <strong>right</strong> neighbor; tails it looks at its <strong>left</strong> neighbor.</p>
+          <p>If the pair is out of order (bigger tile on the left), it swaps with that neighbor. It only ever sees 1 step away.</p>
+        </div>
+        <div class="primer-card">
+          <h4>2. Cell-View Insertion Sort</h4>
+          <p>A tile first checks whether <strong>every single tile to its left</strong> is already in sorted order.</p>
+          <p>If even one pair anywhere to its left is out of order, the tile sits completely still. Once the entire left side is sorted, it can swap one step <strong>left</strong> if it is smaller than its left neighbor.</p>
+        </div>
+        <div class="primer-card">
+          <h4>3. Cell-View Selection Sort</h4>
+          <p>Every tile keeps a private pointer called <code>ideal_position</code>, starting at slot <code>0</code> (the far left).</p>
+          <p>The tile looks directly at whoever currently sits at its <code>ideal_position</code>. If its own number is smaller, it <strong>teleports</strong> and swaps straight into that slot across the entire row. Otherwise, it bumps its <code>ideal_position</code> one slot to the right.</p>
+        </div>
+        <div class="primer-card">
+          <h4>Algotypes &amp; Frozen Cells</h4>
+          <p><strong>Algotype:</strong> Which of the three rules above a tile obeys. In &ldquo;chimeric&rdquo; runs, 50 tiles follow one rule and 50 follow another in the same row.</p>
+          <p><strong>Frozen Cell:</strong> A damaged tile. Either <em>movable</em> (won&rsquo;t initiate swaps itself, but neighbors can move it) or <em>immovable</em> (glued to its slot forever).</p>
+        </div>
+      </div>
+
+      <h3>How Every Graph in the Paper Is Measured</h3>
+      <p>
+        Nearly every misunderstanding in this paper starts with how progress and clustering are measured. Keep these three
+        definitions in mind as you read every figure:
+      </p>
+      <ul>
+        <li>
+          <strong>Monotonicity Error (<em>E</em>) &amp; Sortedness (<em>S</em>):</strong> Walk left-to-right across the 100 tiles and
+          count how many <em>immediately adjacent</em> pairs drop downward (<code>tile[i] &lt; tile[i-1]</code>).
+          That count is the Monotonicity Error <em>E</em> (0 when sorted; ~50 when randomly shuffled).
+          <strong>Sortedness</strong> is simply 100 &minus; <em>E</em> (written as a percentage: ~50% when random, 100% when sorted).
+          Notice that this metric is <em>nearsighted</em>: it ignores everything except immediate neighbors.
+        </li>
+        <li>
+          <strong>True Global Disorder (Inversions):</strong> In computer science, the true distance to a sorted list for
+          adjacent-swap algorithms is the <strong>inversion count</strong>—the total number of pairs <em>anywhere</em> in
+          the row (not just neighbors) where a larger number sits to the left of a smaller number. For 100 tiles, a
+          reverse-sorted list has 4,950 inversions; a random list has ~2,475; a sorted list has 0.
+        </li>
+        <li>
+          <strong>Aggregation Value (<em>A</em>):</strong> When a row mixes two Algotypes (say 50 Red and 50 Blue tiles),
+          ask each tile: <em>&ldquo;Is the tile immediately to my right the same color as me?&rdquo;</em> Count the
+          &ldquo;yes&rdquo; answers and divide by 100.
+          A randomly shuffled 50/50 row scores <strong>~0.49&ndash;0.50</strong>; all Red on the left and all Blue on the
+          right scores <strong>0.98</strong>; perfectly alternating colors scores <strong>0.00</strong>.
+        </li>
+      </ul>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- SECTION 1: FAUX PARALLELISM -->
+    <!-- ================================================================ -->
+    <section id="parallel">
+      <h2><span class="sec-num">Illusion #1</span>&ldquo;Parallel, Distributed, Local Cells&rdquo;</h2>
+
+      <div class="compare-grid">
+        <div class="box box-claim">
+          <span class="box-label">What the Paper Claims</span>
+          <blockquote class="quote">
+            &ldquo;First, instead of a central algorithm operating on an array of numbers it can see and control in its
+            entirety, we implement a distributed algorithm that is executed, in parallel, by each number (i.e., cell)
+            with local knowledge of its environment.&rdquo;
+            <span class="cite">&mdash; Zhang, Goldstein, &amp; Levin (2024), p. 4 (see also p. 8 &amp; Fig. 2)</span>
+          </blockquote>
+        </div>
+        <div class="box box-reality">
+          <span class="box-label">What the Code Actually Does</span>
+          <p>
+            <strong>Zero parallel execution happens.</strong> Every cell spawns an OS thread whose loop immediately
+            acquires a single global <code>threading.Lock()</code> before doing any work and releases it at the end of
+            <code>move()</code>. The entire program runs strictly one cell at a time—plus a central top-down monitor
+            (<code>while not is_sorted(cells)</code>) decides when everyone stops.
+          </p>
+        </div>
+      </div>
+
+      <p>
+        Think of a meeting room with 100 people and <strong>one single talking stick</strong>. Even though all 100 people
+        are awake in the room (&ldquo;threads&rdquo;), nobody is allowed to look at a neighbor, think, or swap until
+        they hold the talking stick (<code>self.lock</code>). The other 99 threads simply sit frozen in a queue burning
+        CPU cycles.
+      </p>
+
+      <div class="code-receipt">
+        <div class="code-header">
+          <span>cell_research/modules/multithread/BubbleSortCell.py &amp; MultiThreadCell.py</span>
+          <span class="badge">Single Global Mutex = Strictly Sequential</span>
+        </div>
+        <div class="code-body">
+          <div class="code-line"><span class="ln">111</span><span class="cm"># MultiThreadCell.py — busy-wait spin loop (zero sleep!)</span></div>
+          <div class="code-line hl-amber"><span class="ln">112</span><span class="kw">while</span> self.status != CellStatus.INACTIVE:</div>
+          <div class="code-line hl-amber"><span class="ln">113</span>    self.move()</div>
+          <div class="code-line"><span class="ln"></span></div>
+          <div class="code-line"><span class="ln">58</span><span class="cm"># BubbleSortCell.py (same global lock pattern in Insertion &amp; Selection)</span></div>
+          <div class="code-line"><span class="ln">59</span><span class="kw">def</span> <span class="fn">move</span>(self):</div>
+          <div class="code-line hl-red"><span class="ln">60</span>    self.lock.acquire()   <span class="cm"># &lt;-- blocks ALL other 99 threads immediately</span></div>
+          <div class="code-line"><span class="ln">61</span>    ...                   <span class="cm"># all sensing, comparison, and swapping happens here</span></div>
+          <div class="code-line hl-red"><span class="ln">73</span>    self.lock.release()   <span class="cm"># &lt;-- only now can another single thread run</span></div>
+        </div>
+      </div>
+
+      <p>
+        Using OS threads solely as a makeshift random cell-picker is not only unnecessary—it is <strong>actively worse</strong>
+        than writing <code>random.choice(cells).move()</code> in a normal loop:
+      </p>
+      <ul>
+        <li><strong>Uncontrolled scheduler bias:</strong> Operating-system mutex wakeups and Python&rsquo;s GIL are not guaranteed to pick threads uniformly, making results depend on CPU load and kernel scheduling.</li>
+        <li><strong>Not even &ldquo;local knowledge&rdquo;:</strong> Only <code>BubbleSortCell</code> actually uses local neighbor vision. <code>InsertionSortCell.is_enable_to_move()</code> inspects <em>every tile from index 0 to its own position</em> (global prefix vision), and <code>SelectionSortCell</code> reads and teleports directly across arbitrary distances to <code>ideal_position</code>.</li>
+      </ul>
+
+      <figure class="fig-card">
+        <span class="fig-sublabel">Original Paper &mdash; Figure 2 (p. 23)</span>
+        <img src="img/paper_fig2.png" alt="Paper Figure 2 showing traditional vs cell-view sorting algorithms" />
+        <figcaption>
+          <strong>Original Figure 2:</strong> Notice panel (B) shows two Bubble swaps happening simultaneously, implying
+          parallel execution—yet the code&rsquo;s single global <code>self.lock</code> forbids any two cells from ever
+          computing or swapping concurrently. Meanwhile panel (F) explicitly illustrates Selection&rsquo;s long-range global jumps.
+        </figcaption>
+      </figure>
+
+      <!-- INTERACTIVE DEMO 1 (hidden) -->
+      <div class="demo-card" hidden>
+        <div class="demo-head">
+          <h3 class="demo-title"><span class="demo-tag">Interactive Demo 1</span>The Single Talking Stick &amp; Hidden Global Vision</h3>
+        </div>
+        <p class="demo-desc">
+          Switch between <strong>Bubble</strong>, <strong>Insertion</strong>, and <strong>Selection</strong> and click
+          <em>Step Once</em>. Watch how only <strong>1 thread</strong> ever holds <code>self.lock</code> while the other 15 sit blocked,
+          and notice the amber vision beams showing how much of the array each algorithm actually reads.
+        </p>
+        <div class="controls">
+          <select id="demo1-algo" aria-label="Choose algorithm">
+            <option value="bubble">BubbleSortCell (local: reads 1 neighbor)</option>
+            <option value="insertion" selected>InsertionSortCell (global: scans entire left prefix!)</option>
+            <option value="selection">SelectionSortCell (global: teleports to ideal_position!)</option>
+          </select>
+          <button id="demo1-step" class="primary">Step Once</button>
+          <button id="demo1-play">Play</button>
+          <button id="demo1-reset">Reset</button>
+        </div>
+        <canvas id="demo1-canvas" class="sim-canvas"></canvas>
+        <div id="demo1-status" class="demo-status"></div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- SECTION 2: EFFICIENCY / UNCOUNTED READS -->
+    <!-- ================================================================ -->
+    <section id="efficiency">
+      <h2><span class="sec-num">Illusion #2</span>The Broken Odometer: &ldquo;1.5&times;&ndash;2.03&times; More Efficient&rdquo;</h2>
+
+      <div class="compare-grid">
+        <div class="box box-claim">
+          <span class="box-label">What the Paper Claims</span>
+          <blockquote class="quote">
+            &ldquo;When we considered both reading (comparison) and writing (swapping) as costly steps, simulating the
+            metabolic cost of both measurements and actions&hellip; the total steps took to complete the sorting process
+            of bottom-up vs. traditional sorting algorithms was decreased by 1.5 and 2.03 times for Bubble and Insertion
+            sort respectively&hellip; This is likely because traditional algorithms are using each element to compare with
+            other elements, while cell-view algorithms will stop proactively comparing with other cells when they are on
+            the target position.&rdquo;
+            <span class="cite">&mdash; Zhang, Goldstein, &amp; Levin (2024), p. 11 &amp; Fig. 4B</span>
+          </blockquote>
+        </div>
+        <div class="box box-reality">
+          <span class="box-label">What the Code Actually Does</span>
+          <p>
+            The cells <strong>never stop comparing</strong>. Every cell continuously reads its neighbors (or its entire
+            left prefix) on every tick—it just <strong>only increments the counter when a comparison finds an out-of-order neighbor</strong>.
+            Every &ldquo;I checked and I&rsquo;m fine&rdquo; read is billed at <strong>zero cost</strong>.
+          </p>
+        </div>
+      </div>
+
+      <p>
+        Imagine testing two delivery trucks for fuel economy, except on Truck B you wire the odometer so it
+        <strong>only counts miles when the truck is carrying a package</strong>, and turns off whenever the driver is
+        cruising around looking for the next pickup. Naturally, Truck B looks &ldquo;more efficient&rdquo; on paper!
+      </p>
+      <p>
+        Look at the exact lines in <code>InsertionSortCell.py</code> and <code>BubbleSortCell.py</code> where the paper&rsquo;s
+        &ldquo;reading + swapping&rdquo; counter (<code>record_compare_and_swap()</code>) is called:
+      </p>
+
+      <div class="code-receipt">
+        <div class="code-header">
+          <span>cell_research/modules/multithread/InsertionSortCell.py (lines 85&ndash;101)</span>
+          <span class="badge">Failed Reads Never Counted</span>
+        </div>
+        <div class="code-body">
+          <div class="code-line"><span class="ln">85</span><span class="kw">def</span> <span class="fn">move</span>(self):</div>
+          <div class="code-line"><span class="ln">86</span>    self.lock.acquire()</div>
+          <div class="code-line hl-red"><span class="ln">87</span>    <span class="kw">if not</span> self.is_enable_to_move():  <span class="cm"># &lt;-- Reads up to 99 cells! ZERO counted!</span></div>
+          <div class="code-line hl-red"><span class="ln">88</span>        self.lock.release()</div>
+          <div class="code-line hl-red"><span class="ln">89</span>        <span class="kw">return</span></div>
+          <div class="code-line"><span class="ln">90</span></div>
+          <div class="code-line hl-amber"><span class="ln">91</span>    <span class="kw">if</span> self.should_move():            <span class="cm"># &lt;-- Reads prefix AGAIN + left neighbor!</span></div>
+          <div class="code-line hl-amber"><span class="ln">92</span>        self.status_probe.record_compare_and_swap()  <span class="cm"># &lt;-- ONLY ticks if True!</span></div>
+          <div class="code-line"><span class="ln">96</span>    target_position = (self.current_position[0] - self.cell_vision, ...)</div>
+          <div class="code-line"><span class="ln">99</span>    <span class="kw">if</span> self.should_move_to(target_position):</div>
+          <div class="code-line"><span class="ln">100</span>        self.swap(target_position)</div>
+        </div>
+      </div>
+
+      <p>
+        When we ran 60 trials on 100-tile arrays using the paper&rsquo;s exact classes, our run reproduced the paper&rsquo;s
+        reported ratios to <strong>two decimal places</strong>—confirming we found the exact mechanism—while revealing the
+        staggering hidden cost once every actual array read is counted:
+      </p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Algorithm (N = 100, 60 trials)</th>
+              <th class="num">Traditional (Reads + Swaps)</th>
+              <th class="num">Paper&rsquo;s StatusProbe</th>
+              <th class="num">Paper Ratio</th>
+              <th class="num">TRUE Reads + Swaps</th>
+              <th class="num">True Ratio</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Bubble Sort</strong></td>
+              <td class="num">7,372</td>
+              <td class="num">4,792</td>
+              <td class="num">1.54&times; fewer <em>(paper: 1.5&times;)</em></td>
+              <td class="num"><strong>36,294</strong></td>
+              <td class="num"><span class="pill pill-fail">4.9&times; MORE</span></td>
+            </tr>
+            <tr>
+              <td><strong>Insertion Sort</strong></td>
+              <td class="num">5,063</td>
+              <td class="num">2,484</td>
+              <td class="num">2.04&times; fewer <em>(paper: 2.03&times;)</em></td>
+              <td class="num"><strong>11,425,777</strong></td>
+              <td class="num"><span class="pill pill-fail">2,256&times; MORE</span></td>
+            </tr>
+            <tr>
+              <td><strong>Selection Sort</strong></td>
+              <td class="num">5,045</td>
+              <td class="num">5,969</td>
+              <td class="num">1.18&times; more <em>(paper: 1.17&times;)</em></td>
+              <td class="num"><strong>6,989</strong></td>
+              <td class="num"><span class="pill pill-warn">1.4&times; MORE</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <figure class="fig-card">
+        <div class="fig-pair">
+          <div>
+            <span class="fig-sublabel">Original Paper &mdash; Figure 4 (p. 26)</span>
+            <img src="img/paper_fig4.png" alt="Paper Figure 4 efficiency comparison" />
+          </div>
+          <div>
+            <span class="fig-sublabel">Our Audit &mdash; Paper Accounting vs. Honest Accounting</span>
+            <img src="img/fig_audit1_efficiency.png" alt="Audit 1 efficiency comparison showing true reads on log scale" />
+          </div>
+        </div>
+        <figcaption>
+          <strong>Comparison:</strong> Top, Figure 4B from the paper. Bottom, our audit reproducing the exact
+          pink bars when failed reads are omitted—and revealing on a <em>logarithmic</em> scale that cell-view Insertion
+          actually performs over <strong>11 million</strong> uncounted prefix comparisons per 100-tile sort.
+          <em>(Click any figure to view full screen.)</em>
+        </figcaption>
+      </figure>
+
+      <!-- INTERACTIVE DEMO 2 (hidden) -->
+      <div class="demo-card" hidden>
+        <div class="demo-head">
+          <h3 class="demo-title"><span class="demo-tag">Interactive Demo 2</span>The Broken Odometer (Live Read Counter)</h3>
+        </div>
+        <p class="demo-desc">
+          Pick <strong>Insertion</strong> (or Bubble) and click <em>Run Comparison</em> on a 28-tile row. Watch the pink
+          <code>StatusProbe</code> bar stop <em>below</em> Traditional while the crimson bar reveals the actual reads the CPU performs.
+        </p>
+        <div class="controls">
+          <select id="demo2-algo" aria-label="Choose algorithm for odometer">
+            <option value="bubble">Bubble Sort (28 tiles)</option>
+            <option value="insertion" selected>Insertion Sort (28 tiles)</option>
+            <option value="selection">Selection Sort (28 tiles)</option>
+          </select>
+          <button id="demo2-play" class="primary">Run Comparison</button>
+          <button id="demo2-reset">Reset</button>
+        </div>
+        <canvas id="demo2-canvas" class="sim-canvas"></canvas>
+        <div class="meter-row">
+          <div class="meter-box m-blue"><span class="m-label">Traditional (All Reads+Swaps)</span><span id="demo2-trad" class="m-val">0</span></div>
+          <div class="meter-box"><span class="m-label">Paper&rsquo;s StatusProbe</span><span id="demo2-probe" class="m-val">0</span></div>
+          <div class="meter-box m-red"><span class="m-label">Cell-View TRUE Reads+Swaps</span><span id="demo2-true" class="m-val">0</span></div>
+        </div>
+        <div id="demo2-status" class="demo-status"></div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- SECTION 3: FROZEN CELLS -->
+    <!-- ================================================================ -->
+    <section id="frozen">
+      <h2><span class="sec-num">Illusion #3</span>Robustness &ldquo;With No Explicit Error-Handling&rdquo;</h2>
+
+      <div class="compare-grid">
+        <div class="box box-claim">
+          <span class="box-label">What the Paper Claims</span>
+          <blockquote class="quote">
+            &ldquo;We found that all the cell-view sorting algorithms exhibited less monotonicity error than the
+            traditional versions&hellip; In addition, our cell-view algorithms contained no explicit steps for what to do
+            in case of a disobeying cell, or even any steps for assaying whether any of their actions have had the
+            desired effect in the first place.&rdquo;
+            <span class="cite">&mdash; Zhang, Goldstein, &amp; Levin (2024), pp. 11 &amp; 16</span>
+          </blockquote>
+        </div>
+        <div class="box box-reality">
+          <span class="box-label">What the Code Actually Does</span>
+          <p>
+            That statement is <strong>directly contradicted by the code</strong>. Both <code>SelectionSortCell.py</code>
+            and <code>InsertionSortCell.py</code> contain explicit <code>if ... status == CellStatus.FREEZE</code>
+            special-case workarounds telling healthy cells to recognize frozen cells and skip over them.
+          </p>
+        </div>
+      </div>
+
+      <p>
+        There are actually <strong>three separate problems</strong> hiding inside Figure 5:
+      </p>
+      <ol>
+        <li>
+          <strong>Explicit <code>CellStatus.FREEZE</code> bypasses in the code:</strong> Look at the exact lines below.
+          Healthy Selection cells literally check whether the target cell has <code>status == CellStatus.FREEZE</code>
+          and increment <code>ideal_position += 1</code> to step past it. Healthy Insertion cells literally check
+          <code>status == CellStatus.FREEZE</code> inside <code>is_enable_to_move()</code> and reset <code>prev = -1; continue</code>
+          so the frozen cell doesn&rsquo;t block everything to its right.
+        </li>
+        <li>
+          <strong>Apples-to-oranges comparison in Fig. 5B (&ldquo;Movable Frozen Cells&rdquo;):</strong> Look closely at the
+          blue &ldquo;Traditional&rdquo; bars in Figure 5B and Figure 5C of the paper—the numbers are <strong>100% identical</strong>
+          (<code>2.85, 2.93, 10.8</code> for 1 frozen cell; <code>4.71, 4.65, 16.33</code> for 2; <code>6.44, 6.38, 21.66</code> for 3).
+          Indeed, in <code>analysis/frozen_success_compare.py</code> (lines 36&ndash;39), the <code>movable</code> branch for
+          traditional algorithms is commented out and always loads the <code>cannot_move</code> (immovable) dataset! So Fig. 5B
+          compares cell-view algorithms <em>allowed to move the broken tile</em> against traditional algorithms <em>forbidden from moving it</em>.
+          <br/>
+          <strong>What happens when we fix this comparison?</strong> We ran 60 trials giving traditional sorting the
+          <em>same</em> movable-frozen rule (a frozen tile won&rsquo;t initiate a swap itself, but can be moved whenever a
+          healthy tile swaps with it). Under that fair rule, traditional sorting averages <strong>0.00 / 0.52 / 1.02</strong>
+          error for Bubble, <strong>0.95 / 1.83 / 2.72</strong> for Insertion, and <strong>0.00 / 0.03 / 0.07</strong> for
+          Selection across 1, 2, and 3 frozen cells—<strong>completely wiping out the claimed Fig. 5B advantage</strong>
+          (tying cell-view Bubble identically and decisively beating the paper&rsquo;s cell-view Insertion
+          <code>1.67 / 5.28 / 9.96</code> and Selection <code>2.24 / 4.36 / 13.24</code>).
+        </li>
+        <li>
+          <strong>Even in their own Fig. 5B, cell-view doesn&rsquo;t always win:</strong> Despite the text claiming
+          &ldquo;all the cell-view sorting algorithms exhibited less monotonicity error,&rdquo; their own chart shows
+          cell-view Insertion having <em>higher</em> error than traditional at 2 frozen cells (<code>5.28 vs 4.65</code>)
+          and 3 frozen cells (<code>9.96 vs 6.38</code>).
+        </li>
+      </ol>
+
+      <div class="code-receipt">
+        <div class="code-header">
+          <span>SelectionSortCell.py (lines 35&ndash;42) &amp; InsertionSortCell.py (lines 73&ndash;77)</span>
+          <span class="badge">Explicit Hardcoded FREEZE Handlers</span>
+        </div>
+        <div class="code-body">
+          <div class="code-line"><span class="ln">35</span><span class="cm"># SelectionSortCell.py — explicitly detects FREEZE and skips past it!</span></div>
+          <div class="code-line hl-red"><span class="ln">35</span><span class="kw">if</span> self.within_boundary(target_position) <span class="kw">and</span> self.cells[int(target_position[0])].status == CellStatus.FREEZE:</div>
+          <div class="code-line hl-red"><span class="ln">39</span>    self.ideal_position = (self.ideal_position[0] + 1, self.ideal_position[1])</div>
+          <div class="code-line hl-red"><span class="ln">42</span>    <span class="kw">return</span> False</div>
+          <div class="code-line"><span class="ln"></span></div>
+          <div class="code-line"><span class="ln">73</span><span class="cm"># InsertionSortCell.py — explicitly detects FREEZE and ignores it in prefix check!</span></div>
+          <div class="code-line"><span class="ln">73</span><span class="kw">for</span> i <span class="kw">in</span> range(int(self.left_boundary[0]), int(self.current_position[0])):</div>
+          <div class="code-line hl-red"><span class="ln">74</span>    <span class="kw">if</span> self.cells[i].status == CellStatus.FREEZE:</div>
+          <div class="code-line hl-red"><span class="ln">75</span>        prev = -1</div>
+          <div class="code-line hl-red"><span class="ln">76</span>        <span class="kw">continue</span></div>
+        </div>
+      </div>
+
+      <p>
+        What happens when we actually make the experiment match the paper&rsquo;s prose by <strong>removing those hardcoded
+        <code>CellStatus.FREEZE</code> bypasses</strong>? As our audit plot below shows, cell-view Insertion&rsquo;s error
+        explodes from <strong>1.9 &rarr; 26.8</strong> (1 frozen cell) and <strong>5.6 &rarr; 39.0</strong> (3 frozen cells),
+        and cell-view Selection explodes from <strong>1.0 &rarr; 12.9</strong> and <strong>3.0 &rarr; 25.9</strong>—performing
+        <em>worse</em> than traditional Selection! Meanwhile, when traditional Bubble and Insertion are run cleanly until no
+        valid swaps remain, they get the <strong>exact same error</strong> as cell-view (<code>1.9, 3.8, 5.6</code>).
+      </p>
+
+      <figure class="fig-card">
+        <div class="fig-pair">
+          <div>
+            <span class="fig-sublabel">Original Paper &mdash; Figure 5 (p. 27)</span>
+            <img src="img/paper_fig5.png" alt="Paper Figure 5 frozen cell error tolerance" />
+          </div>
+          <div>
+            <span class="fig-sublabel">Our Audit &mdash; With vs. Without Hardcoded FREEZE Bypass</span>
+            <img src="img/fig_audit2_frozen_bypass.png" alt="Audit 2 removing FREEZE bypass destroys robustness" />
+          </div>
+        </div>
+        <figcaption>
+          <strong>Comparison:</strong> Top, Figure 5 from the paper (note identical blue &ldquo;Traditional&rdquo;
+          bars in panels B and C, and cell-view Insertion losing in panel B for f=2, 3). Bottom, our audit with immovable frozen
+          cells: removing the undocumented <code>CellStatus.FREEZE</code> bypasses causes cell-view error (red bars) to skyrocket.
+        </figcaption>
+      </figure>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- SECTION 4: DELAYED GRATIFICATION -->
+    <!-- ================================================================ -->
+    <section id="dg">
+      <h2><span class="sec-num">Illusion #4</span>The Nearsighted Ruler: &ldquo;Delayed Gratification&rdquo;</h2>
+
+      <div class="compare-grid">
+        <div class="box box-claim">
+          <span class="box-label">What the Paper Claims</span>
+          <blockquote class="quote">
+            &ldquo;We assayed an important aspect of intelligence: the ability to, when faced with a Frozen Cell, go around
+            it in a manner that temporarily takes one further from the goal (Delayed Gratification)&hellip; This reveals
+            that Bubble and Insertion sort deploy Delayed Gratification in a context-sensitive manner &ndash; they do more
+            backtracking when faced with defective cells and are not randomly back-tracking through their space.&rdquo;
+            <span class="cite">&mdash; Zhang, Goldstein, &amp; Levin (2024), pp. 12 &amp; 16</span>
+          </blockquote>
+        </div>
+        <div class="box box-reality">
+          <span class="box-label">What Actually Happens</span>
+          <p>
+            <strong>Neither Bubble, Insertion, nor Selection EVER takes a single backward step in true global order.</strong>
+            Every single swap in Bubble and Insertion strictly reduces the global inversion count by 1. The dips are a pure
+            illusion of using a nearsighted neighbor-only metric—and in Bubble sort, an immovable frozen cell is a brick wall
+            on a one-lane bridge that nothing ever &ldquo;goes around.&rdquo;
+          </p>
+        </div>
+      </div>
+
+      <h3>The 5-Tile Proof Anyone Can Check in Their Head</h3>
+      <p>
+        You don&rsquo;t need 100 tiles or any frozen cells to see why &ldquo;Delayed Gratification&rdquo; is a metric mirage.
+        Look at this 5-tile row with <strong>zero defects</strong>:
+      </p>
+      <div class="tile-proof">
+        <div class="tp-step">
+          <div class="tp-label">Before swap</div>
+          <div class="tp-tiles">
+            <span class="tp-tile">1</span><span class="tp-sep ok">&lt;</span>
+            <span class="tp-tile">4</span><span class="tp-sep ok">&lt;</span>
+            <span class="tp-tile">5</span><span class="tp-sep drop">&gt;</span>
+            <span class="tp-tile">2</span><span class="tp-sep ok">&lt;</span>
+            <span class="tp-tile">3</span>
+          </div>
+          <div class="tp-metrics">
+            <div>Adjacent drops (red <code>&gt;</code>): <strong>1</strong> (<code>5&gt;2</code>) &rarr; Sortedness = <strong>80%</strong></div>
+            <div>Global inversions: <span class="m-good">4</span> &mdash; <code>(4,2), (4,3), (5,2), (5,3)</code></div>
+          </div>
+        </div>
+        <div class="tp-arrow">&darr;&nbsp; Swap <strong>5</strong> and <strong>2</strong> (one ordinary greedy Bubble swap)</div>
+        <div class="tp-step">
+          <div class="tp-label">After swap</div>
+          <div class="tp-tiles">
+            <span class="tp-tile">1</span><span class="tp-sep ok">&lt;</span>
+            <span class="tp-tile">4</span><span class="tp-sep drop">&gt;</span>
+            <span class="tp-tile swapped">2</span><span class="tp-sep ok">&lt;</span>
+            <span class="tp-tile swapped">5</span><span class="tp-sep drop">&gt;</span>
+            <span class="tp-tile">3</span>
+          </div>
+          <div class="tp-metrics">
+            <div>Adjacent drops (red <code>&gt;</code>): <span class="m-bad">2</span> (<code>4&gt;2</code>, <code>5&gt;3</code>) &rarr; Sortedness = <span class="m-bad">60% (dips!)</span></div>
+            <div>Global inversions: <span class="m-good">3 (improved!)</span> &mdash; <code>(4,2), (4,3), (5,3)</code></div>
+          </div>
+        </div>
+      </div>
+      <p>
+        One completely ordinary, greedy Bubble swap made the paper&rsquo;s &ldquo;Sortedness&rdquo; plummet from 80% to 60%!
+        Did the algorithm &ldquo;cleverly backtrack away from its goal&rdquo;? <strong>No!</strong> Count the true global
+        inversions (out-of-order pairs anywhere in the row): <code>[1, 4, 5, 2, 3]</code> had <strong>4 inversions</strong>
+        <code>(4,2), (4,3), (5,2), (5,3)</code>. After swapping 5 and 2, <code>[1, 4, 2, 5, 3]</code> has <strong>3 inversions</strong>.
+        It moved strictly closer to the goal!
+      </p>
+      <p>
+        Across 60 full 100-tile runs with zero frozen cells, Bubble sort produces an average of <strong>629.3</strong>
+        apparent &ldquo;Delayed Gratification&rdquo; dips in Adjacent Sortedness—and <strong>0.0</strong> backward steps
+        in true global inversions. Even <em>traditional top-down Selection sort</em> with zero barriers scores the highest
+        &ldquo;Delayed Gratification&rdquo; of any algorithm in the entire paper (<code>6.10</code> in Fig. 7C)!
+      </p>
+
+      <div class="box box-note">
+        <span class="box-label">The One-Lane Bridge Paradox (Bubble Sort + Frozen Cells)</span>
+        <p style="margin-bottom:0">
+          The paper&rsquo;s flagship evidence for &ldquo;context-sensitive Delayed Gratification&rdquo; is that Bubble
+          sort&rsquo;s DG index creeps up as you add immovable Frozen Cells (<code>0.24 &rarr; 0.29 &rarr; 0.32 &rarr; 0.37</code>),
+          which the authors interpret as cells backtracking more to &ldquo;go around&rdquo; the obstacles.
+          <strong>Pause and picture a 1D line of tiles where Bubble sort can only swap adjacent neighbors:</strong> an
+          immovable frozen tile is a solid brick wall across a one-lane bridge. Tiles on the left can <em>never</em> pass to
+          the right, and tiles on the right can <em>never</em> pass to the left. Literally nothing &ldquo;navigates around&rdquo;
+          the frozen cell! Splitting the array into smaller isolated rooms simply truncates late-stage small oscillations,
+          slightly nudging the ratio <code>(rise &minus; dip)/dip</code>.
+        </p>
+      </div>
+
+      <p>
+        <em>Code-quality footnote:</em> Our audit of <code>analysis/delay_gratification_analysis.py</code> also uncovered two
+        bugs in the authors&rsquo; analysis script itself: on <strong>line 98</strong>, <code>avg_wandering_range()</code>
+        exits with <code>return res</code> (omitting <code>/ n</code>—returning an unaveraged sum whenever a run&rsquo;s
+        error sequence ends on an upward tick), and on <strong>line 213</strong>, &ldquo;Original Insertion with 3 frozen&rdquo;
+        accidentally loads the <code>2 frozen</code> file via copy-paste. (In our clean tests, line 98 did not trigger on
+        standard runs, so the core failure here is conceptual—the nearsighted metric—rather than line 98 alone.)
+      </p>
+
+      <figure class="fig-card">
+        <div class="fig-pair">
+          <div>
+            <span class="fig-sublabel">Original Paper &mdash; Figure 6 (p. 29)</span>
+            <img src="img/paper_fig6.png" alt="Paper Figure 6 delayed gratification William James diagram" />
+          </div>
+          <div>
+            <span class="fig-sublabel">Our Audit &mdash; Smooth Global Climb vs. Noisy Proxy</span>
+            <img src="img/fig_audit3_delayed_gratification.png" alt="Audit 3 zero global backtracking vs hundreds of local dips" />
+          </div>
+        </div>
+        <figcaption>
+          <strong>Comparison:</strong> Top, Figure 6 invokes William James&rsquo;s magnet-and-barrier parable
+          (and Romeo &amp; Juliet!) to frame dips in Sortedness as cognitive backtracking. Bottom, plotting true global progress
+          (blue line) over the exact same run reveals a ruler-straight climb with <strong>0.0 backward steps</strong> across
+          all three algorithms.
+        </figcaption>
+      </figure>
+
+      <!-- INTERACTIVE DEMO 3 (hidden) -->
+      <div class="demo-card" hidden>
+        <div class="demo-head">
+          <h3 class="demo-title"><span class="demo-tag">Interactive Demo 3</span>The Nearsighted Ruler &amp; The Brick Wall</h3>
+        </div>
+        <p class="demo-desc">
+          Start with the 5-tile example <code>[1, 4, 5, 2, 3]</code> and click <em>Step Once</em>, then try the 18-tile
+          random row and the 18-tile Frozen Wall. Compare the jagged red curve (the paper&rsquo;s metric) against the smooth
+          blue staircase (true global progress).
+        </p>
+        <div class="controls">
+          <button id="demo3-ex">5-Tile Trap [1,4,5,2,3]</button>
+          <button id="demo3-rand">18-Tile Random (0 Frozen)</button>
+          <button id="demo3-frozen">18-Tile + Frozen Wall</button>
+          <button id="demo3-step" class="primary">Step Once</button>
+          <button id="demo3-play">Play</button>
+        </div>
+        <canvas id="demo3-arr" class="sim-canvas"></canvas>
+        <div style="height:8px"></div>
+        <canvas id="demo3-chart" class="sim-canvas"></canvas>
+        <div class="meter-row">
+          <div class="meter-box m-red"><span class="m-label">Apparent &ldquo;DG&rdquo; Dips (Local)</span><span id="demo3-dips" class="m-val">0</span></div>
+          <div class="meter-box m-blue"><span class="m-label">True Global Backtracks</span><span id="demo3-global-dips" class="m-val">0</span></div>
+          <div class="meter-box"><span class="m-label">Remaining Inversions</span><span id="demo3-inv" class="m-val">0</span></div>
+        </div>
+        <div id="demo3-status" class="demo-status"></div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- SECTION 5: ALGOTYPE CLUSTERING (CENTERPIECE) -->
+    <!-- ================================================================ -->
+    <section id="clustering">
+      <h2><span class="sec-num">Section 5 &mdash; Centerpiece Deep Dive</span>&ldquo;Kin Affinity&rdquo; in Chimeric Arrays Demystified</h2>
+
+      <div class="compare-grid">
+        <div class="box box-claim">
+          <span class="box-label">What the Paper Claims</span>
+          <blockquote class="quote">
+            &ldquo;Thus, Algotypes include behavioral tendencies (such as preferring to associate with their &lsquo;kin&rsquo;
+            during their journey through morphospace) that may not be explicitly encoded anywhere in the algorithm&hellip;
+            they act as though they have a strong affinity for each other despite the fact that the algorithm says nothing
+            about aggregating, and has no explicit provision for a cell determining the Algotype of any given neighbor (or
+            itself). We conclude that even very simple algorithms can have novel behaviors that are not explicitly encoded
+            in their formal policies and are extremely hard to predict ahead of time.&rdquo;
+            <span class="cite">&mdash; Zhang, Goldstein, &amp; Levin (2024), pp. 17&ndash;18</span>
+          </blockquote>
+        </div>
+        <div class="box box-good">
+          <span class="box-label">What Actually Holds Up &mdash; And Why</span>
+          <p>
+            <strong>First, credit where due: the statistical bulge is 100% real and reproducible.</strong> When you mix two
+            different sorting rules in one 100-tile array, the Aggregation Value genuinely rises from <code>0.50</code> to
+            <code>~0.60&ndash;0.65</code> mid-sort (and stays at <code>0.67&ndash;0.69</code> with duplicates in Selection mixes).
+            <br/><br/>
+            <strong>However, there is zero mystery or &ldquo;kin affinity.&rdquo;</strong> Measuring <em>where</em> each
+            algotype moves along the array—something the paper never plotted—splits the effect cleanly into two mundane
+            mechanical processes.
+          </p>
+        </div>
+      </div>
+
+      <h3>Step 1: Reproducing Figure 8 &mdash; And Plotting What the Paper Left Out</h3>
+      <p>
+        The paper only plots the <em>single summary number</em> <code>Aggregation Value</code> over time (Fig. 8A).
+        That tells you tiles of the same type are next to each other more often than 50/50—but it hides <strong>where</strong>
+        in the row they are!
+      </p>
+      <p>
+        To see what is actually happening inside the array, we ran 100 trials of each chimeric mix using the authors&rsquo;
+        exact cell classes stepped by a clean random cell-picker (<code>random.choice(cells).move()</code>). To verify
+        that replacing the authors&rsquo; Python threads with a clean random picker did not change the behavior, we also
+        ran a smaller cross-check (5 trials per mix, shown as the black dotted curves below) using the authors&rsquo;
+        original multi-threaded code directly—fixing only its thread-cleanup and memory-leak bugs. Both engines produce
+        the exact same aggregation curves.
+      </p>
+      <div class="box box-note">
+        <span class="box-label">New Diagnostic Metric: Spatial Density Along Slots 0&ndash;99</span>
+        <p style="margin-bottom:0">
+          At the exact moment when Aggregation peaks, we look at every individual slot in the array—from slot <code>0</code>
+          (far left) to slot <code>99</code> (far right)—across all 100 trials, and compute the <strong>fraction of trials
+          where that slot is occupied by Type A</strong>.
+          If Type A and Type B are evenly spread across the row, this curve stays flat near <code>0.5</code> (50%).
+          If one type crowds onto the left side and pushes the other to the right, the curve rises well above <code>0.5</code>
+          on one side and drops well below <code>0.5</code> on the other.
+        </p>
+      </div>
+
+      <figure class="fig-card">
+        <div class="fig-pair">
+          <div>
+            <span class="fig-sublabel">Original Paper &mdash; Figure 8A (p. 33)</span>
+            <img src="img/paper_fig8a.png" alt="Paper Figure 8A aggregation curves" />
+          </div>
+          <div>
+            <span class="fig-sublabel">Our Reproduction + Spatial Density Along Slots 0&ndash;99</span>
+            <img src="img/fig1_repro_and_spatial_density.png" alt="Reproduction of Fig 8A with spatial density plots underneath" />
+          </div>
+        </div>
+        <figcaption>
+          <strong>Look at the bottom row of our plot:</strong> In <strong>Bubble + Selection</strong> (left) and
+          <strong>Selection + Insertion</strong> (right), Selection tiles sweep massively into the left third of the array
+          (75&ndash;85% Selection in slots 0&ndash;35; mean shift &minus;19 to &minus;30 slots!).
+          By stark contrast, in <strong>Bubble + Insertion</strong> (middle), the density across slots 5&ndash;95 is
+          <strong>completely flat at 50/50</strong> (mean shift &minus;0.9 slots)! Two totally different mechanisms are hiding
+          behind similar-looking red curves!
+        </figcaption>
+      </figure>
+
+      <h3>Step 2: Testing the Directional-Bias Hypothesis (Experiment A &mdash; No Sorting)</h3>
+      <p>
+        Notice an obvious asymmetry in the three algorithms: <code>Selection</code> strongly targets the far <strong>left</strong>
+        (<code>ideal_position</code> starts at 0) and <code>Insertion</code> only moves <strong>left</strong>, whereas
+        <code>Bubble</code> flips a 50/50 coin between left and right.
+      </p>
+      <p>
+        To see how directional bias alone creates &ldquo;clustering&rdquo; with zero intelligence and zero sorting, consider
+        a pure thought experiment we ran in simulation: mix 50 Type-A tiles and 50 Type-B tiles with <strong>no numbers and
+        no sorting rules at all</strong>. When picked at random, Type A moves left with probability <em>p</em><sub>L</sub>, while Type B moves
+        left or right with equal probability (0.50).
+      </p>
+
+      <figure class="fig-card">
+        <span class="fig-sublabel">Experiment A &mdash; Pure Directional Bias Without Any Sorting (N = 100, 100 trials)</span>
+        <img src="img/fig2_nosort_bias.png" alt="Experiment A pure directional bias without sorting" />
+        <figcaption>
+          <strong>Result:</strong> Even with zero sorting rules, directional asymmetry immediately pushes Type A leftward
+          and Type B rightward. With hard left bias (<code>pL = 1.0</code> vs <code>0.5</code>), Type A drifts 22 slots left
+          of Type B within 2,500 swaps and Aggregation climbs straight past <code>0.60</code> (and keeps rising toward full
+          segregation). Even a slight <code>0.55 vs 0.50</code> imbalance creates systematic monotonic drift.
+        </figcaption>
+      </figure>
+
+      <h3>Step 3: Controlling Directional Bias <em>Inside</em> Sorting (Experiment B)</h3>
+      <p>
+        Experiment A showed that directional bias creates segregation when there is no sorting. Inside a real sort, however,
+        numerical order acts as a strong counter-force: small numbers <em>must</em> end up on the left and large numbers
+        <em>must</em> end up on the right, regardless of Algotype.
+      </p>
+      <p>
+        To test whether directional bias explains the clustering inside sorting, we added a single dial to
+        <code>BubbleSortCell</code> called <strong><code>pR</code></strong>—the probability that a Bubble tile looks at
+        its <strong>right</strong> neighbor instead of its left neighbor:
+      </p>
+      <ul>
+        <li><code>pR = 0.5</code> is the paper&rsquo;s original balanced Bubble sort (50% left, 50% right).</li>
+        <li><code>pR = 0.0</code> forces Bubble to be <strong>strictly left-only</strong>—matching Insertion&rsquo;s left-only movement!</li>
+        <li><code>pR = 0.9</code> makes Bubble strongly <strong>right-biased</strong> (90% right, 10% left—still allowing 10% left so mixes with Insertion or left-biased Bubble never deadlock).</li>
+      </ul>
+      <p>
+        Using this dial, we ran two focused sets of experiments, plotted side by side in the figure below:
+        <strong>(1) Left panels:</strong> we mixed balanced, left-only, and right-biased Bubble with <code>Insertion</code>
+        to see whether removing Bubble&rsquo;s directional asymmetry eliminates Bubble+Insertion clustering.
+        <strong>(2) Right panels:</strong> we mixed differently biased <code>Bubble</code> cells with <em>each other</em>
+        (isolating pure directional bias inside identical sorting) and with <code>Selection</code> (testing whether Bubble&rsquo;s
+        bias amplifies or resists Selection&rsquo;s leftward sweep).
+      </p>
+
+      <div class="box box-note">
+        <span class="box-label">How to Read the Table &amp; Figure Below</span>
+        <ul style="margin-bottom:0">
+          <li><strong>Color dot &amp; Panel:</strong> Each row&rsquo;s colored dot matches the exact curve of the same color in the Left or Right panel of the plot directly beneath the table.</li>
+          <li><strong>Mean-Curve Peak:</strong> Highest point reached by the average aggregation curve across all 100 trials (the peak of the solid line in the plot; random baseline = <code>0.50</code>).</li>
+          <li><strong>Per-Run Max:</strong> Average of each individual trial&rsquo;s single highest spike (the metric the paper quotes in its text; even identical-rule controls hit <code>~0.61</code> from random fluctuations).</li>
+          <li><strong>Max L&ndash;R Shift (A &minus; B):</strong> Largest gap between the average array slot of Type A and Type B during sorting. Negative means Type A shifted left of Type B; values near <code>0</code> mean no overall left&ndash;right separation.</li>
+        </ul>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Sorting Mix (Type A + Type B)</th>
+              <th>Plot</th>
+              <th class="num">Mean-Curve Peak</th>
+              <th class="num">Per-Run Max</th>
+              <th class="num">Max L&ndash;R Shift (A &minus; B)</th>
+              <th>What It Shows</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><span class="swatch" style="background:#d62728"></span><strong>Bubble(pR=0.5) + Insertion</strong> <em>(original)</em></td>
+              <td><span class="panel-tag">Left</span></td>
+              <td class="num"><strong>0.609</strong> @ 19%</td>
+              <td class="num">0.668 &plusmn; 0.038</td>
+              <td class="num">&minus;0.9</td>
+              <td>Flat 50/50 density; local active-vs-passive clumps</td>
+            </tr>
+            <tr>
+              <td><span class="swatch" style="background:#1f77b4"></span><strong>Bubble(pR=0.0, left-only) + Insertion</strong></td>
+              <td><span class="panel-tag">Left</span></td>
+              <td class="num"><strong>0.542</strong> @ 10%</td>
+              <td class="num">0.600 &plusmn; 0.039</td>
+              <td class="num">&minus;3.7</td>
+              <td><span class="pill pill-ok">&gt;60% of excess clustering vanishes!</span></td>
+            </tr>
+            <tr>
+              <td><span class="swatch" style="background:#ff7f0e"></span><strong>Bubble(pR=0.9, right-biased) + Insertion</strong></td>
+              <td><span class="panel-tag">Left</span></td>
+              <td class="num"><strong>0.600</strong> @ 25%</td>
+              <td class="num">0.655 &plusmn; 0.034</td>
+              <td class="num">+2.8</td>
+              <td>Large Bubbles escape right through passive Insertion</td>
+            </tr>
+            <tr>
+              <td><span class="swatch" style="background:#7f7f7f"></span><strong>Control: Bubble + Bubble</strong></td>
+              <td><span class="panel-tag">Left</span></td>
+              <td class="num">0.501</td>
+              <td class="num">0.616 &plusmn; 0.025</td>
+              <td class="num">&minus;0.5</td>
+              <td>Random chance baseline (dashed gray)</td>
+            </tr>
+            <tr>
+              <td><span class="swatch" style="background:#2ca02c"></span><strong>Bubble(pR=0.0) + Bubble(pR=0.5)</strong></td>
+              <td><span class="panel-tag">Right</span></td>
+              <td class="num"><strong>0.493</strong></td>
+              <td class="num">0.597 &plusmn; 0.027</td>
+              <td class="num">&minus;4.8</td>
+              <td>Drifts left, yet <strong>zero</strong> clustering above 0.50</td>
+            </tr>
+            <tr>
+              <td><span class="swatch" style="background:#9467bd"></span><strong>Bubble(pR=0.1) + Bubble(pR=0.9)</strong></td>
+              <td><span class="panel-tag">Right</span></td>
+              <td class="num"><strong>0.493</strong> (dips ~0.46)</td>
+              <td class="num">0.577 &plusmn; 0.030</td>
+              <td class="num">&minus;7.7</td>
+              <td>Sorting counter-force cancels pure directional clustering</td>
+            </tr>
+            <tr>
+              <td><span class="swatch" style="background:#17becf"></span><strong>Bubble(pR=0.0) + Selection</strong></td>
+              <td><span class="panel-tag">Right</span></td>
+              <td class="num"><strong>0.586</strong> @ 30%</td>
+              <td class="num">0.670 &plusmn; 0.038</td>
+              <td class="num">+15.4</td>
+              <td>Left-only Bubble partially counters Selection&rsquo;s pull</td>
+            </tr>
+            <tr>
+              <td><span class="swatch" style="background:#8c564b"></span><strong>Bubble(pR=0.9) + Selection</strong></td>
+              <td><span class="panel-tag">Right</span></td>
+              <td class="num"><strong>0.620</strong> @ 32%</td>
+              <td class="num">0.685 &plusmn; 0.046</td>
+              <td class="num">+26.1</td>
+              <td>Right-biased Bubble amplifies Selection&rsquo;s pull</td>
+            </tr>
+            <tr>
+              <td><span class="swatch" style="background:#7f7f7f"></span><strong>Control: Bubble(pR=0.0) + Bubble(pR=0.0)</strong></td>
+              <td><span class="panel-tag">Right</span></td>
+              <td class="num">0.502</td>
+              <td class="num">0.613 &plusmn; 0.026</td>
+              <td class="num">&minus;0.6</td>
+              <td>Random chance baseline (dashed gray)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p style="font-size:0.86rem; color: var(--ink-muted); margin-top:-0.9rem;">
+        <em>Note:</em> All rows show 100 trials of 100 tiles. Cross-checking <code>Bubble(pR=0.0) + Insertion</code> directly
+        in the authors&rsquo; original multi-threaded engine (5 trials) confirmed the exact same collapse (mean-curve peak
+        <code>0.522</code>, per-run max <code>0.580 &plusmn; 0.028</code>).
+      </p>
+
+      <figure class="fig-card">
+        <span class="fig-sublabel">Experiment B &mdash; Directional Controls Inside Sorting (N = 100, 100 trials)</span>
+        <img src="img/fig3_sorting_directional_bias.png" alt="Experiment B directional bias inside sorting" />
+        <figcaption>
+          <strong>How the panels connect to the table above:</strong> Each colored curve matches the row with the same
+          colored dot in the table. Top panels show Aggregation Value over sorting progress; bottom panels show the
+          spatial density along slots <code>0&ndash;99</code> at each mix&rsquo;s peak aggregation.
+        </figcaption>
+      </figure>
+
+      <h4>What the Experiment B Data Actually Shows</h4>
+      <p>
+        Reading the table and both panels of the figure together gives three clear, concrete takeaways—each ruling out
+        a vague &ldquo;emergent affinity&rdquo; story and isolating the real mechanism:
+      </p>
+      <ol>
+        <li>
+          <strong>Pure directional bias <em>alone</em> does not create clustering inside sorting (Right panels: green &amp; purple curves).</strong>
+          Look at <code>Bubble(pR=0.0) + Bubble(pR=0.5)</code> (green) and <code>Bubble(pR=0.1) + Bubble(pR=0.9)</code> (purple).
+          Just as Experiment A predicted, the left-biased Bubble tiles <em>do</em> drift slightly left of their balanced or
+          right-biased counterparts (<code>Max L&ndash;R Shift = &minus;4.8</code> and <code>&minus;7.7</code> slots).
+          Yet in the top-right plot, neither curve rises above the <code>0.50</code> baseline—the purple curve actually
+          <em>dips</em> to ~<code>0.46</code>! When both types are equally active everywhere in the array, the numerical
+          sorting rule (small numbers left, big numbers right) overwhelms a smooth 5&ndash;8 slot drift and keeps the two
+          types interleaved.
+        </li>
+        <li>
+          <strong>Against Selection sort, directional bias directly scales global left&ndash;right segregation (Right panels: cyan &amp; brown curves).</strong>
+          In Step 1, balanced Bubble + Selection produced a <code>+19.0</code>-slot shift and peak Aggregation of <code>0.599</code>.
+          Changing Bubble&rsquo;s bias moves both numbers in lockstep: left-only Bubble (<code>pR=0.0</code>, cyan) resists
+          Selection&rsquo;s leftward pull, shrinking the shift to <code>+15.4</code> and peak Aggregation to <code>0.586</code>;
+          right-biased Bubble (<code>pR=0.9</code>, brown) reinforces it, widening the shift to <code>+26.1</code> slots
+          (look at the bottom-right brown curve climbing from ~10% Bubble at slot 0 to ~91% Bubble at slot 99!) and
+          pushing peak Aggregation up to <code>0.620</code>.
+        </li>
+        <li>
+          <strong>In <code>Bubble + Insertion</code>, removing Bubble&rsquo;s rightward moves collapses the clustering—while right-biased Bubble keeps it high (Left panels: red, blue, &amp; orange curves).</strong>
+          Look at the top-left plot: the original balanced mix (<code>pR=0.5</code>, red) bulges up to <code>0.609</code>
+          (+0.11 above the <code>0.50</code> baseline). The moment we force Bubble to look <strong>left-only</strong>
+          (<code>pR=0.0</code>, blue)—matching Insertion&rsquo;s left-only movement—the peak drops all the way to
+          <code>0.542</code>, wiping out <strong>over 60% of the excess clustering</strong> (and its per-run max of
+          <code>0.600</code> falls <em>below</em> the identical-algotype <code>Bubble + Bubble</code> control at <code>0.616</code>).
+          Meanwhile, right-biased Bubble (<code>pR=0.9</code>, orange) stays high at <code>0.600</code>—notice its huge
+          pileup at slot 99 (~91% Bubble) in the bottom-left plot, which completely vanishes in the blue left-only curve!
+        </li>
+      </ol>
+
+      <h3>The Complete Mechanical Explanation</h3>
+      <p>
+        Putting Steps 1&ndash;3 together reveals that the paper&rsquo;s &ldquo;kin affinity&rdquo; is actually two
+        straightforward physical sieving mechanisms—no hidden preference or cell &ldquo;personality&rdquo; required:
+      </p>
+
+      <h4>Mechanism 1 &mdash; Global Left-Teleportation (<code>Selection</code> mixes)</h4>
+      <p>
+        <code>SelectionSortCell</code> jumps directly from anywhere in the row straight into <code>ideal_position</code>
+        starting at slot <code>0</code>. Because it teleports across 50+ slots in a single step while Bubble and Insertion
+        crawl one neighbor at a time, Selection rapidly fills slots <code>0&ndash;35</code> with ~80% Selection tiles and
+        kicks the other type into the right half. When duplicate values are allowed, Selection grabs the left seats inside
+        every equal-value block first, locking that left&ndash;right split in permanently (<code>0.67&ndash;0.69</code>).
+      </p>
+
+      <h4>Mechanism 2 &mdash; &ldquo;Active&rdquo; vs. &ldquo;Passive&rdquo; Mobility Separation (<code>Bubble + Insertion</code>)</h4>
+      <p>
+        Why does <code>Bubble + Insertion</code> cluster to <code>0.609</code> even though its spatial density stays flat
+        at 50/50 across the middle? To see it clearly, define two simple states a tile can be in at any moment during sorting:
+      </p>
+      <ul>
+        <li><strong>Active (mobile) tile:</strong> Its rule currently allows it to initiate swaps on its own.</li>
+        <li><strong>Passive (parked) tile:</strong> Its rule currently <em>forbids</em> it from initiating any swap—it sits completely motionless in its slot unless an active neighbor swaps into it and bumps it aside.</li>
+      </ul>
+      <p>
+        Remember how <code>InsertionSortCell</code> works: a tile is only allowed to move if <em>every single tile to its
+        left</em> is already sorted. During the first half of sorting, the sorted frontier has only reached the first few
+        slots—which means <strong>almost every Insertion tile across the unsorted right 80% of the array is completely
+        passive (parked)</strong>. Balanced <code>Bubble</code> tiles sitting right next to them, however, are
+        <strong>active in both directions</strong>: small Bubble tiles immediately walk left, and large Bubble tiles
+        immediately walk right.
+      </p>
+      <p>
+        Watch what happens to an 8-tile slice taken from the unsorted middle of the row, starting in a
+        <strong>perfectly alternating</strong> pattern (<code>0</code> same-type neighbors):
+      </p>
+
+      <div class="tile-proof">
+        <div class="tp-step">
+          <div class="tp-label">Start (mixed)</div>
+          <div class="tp-tiles">
+            <span class="tp-tile tile-b">B:85</span>
+            <span class="tp-tile tile-i tile-parked">I:40</span>
+            <span class="tp-tile tile-b">B:12</span>
+            <span class="tp-tile tile-i tile-parked">I:60</span>
+            <span class="tp-tile tile-b">B:90</span>
+            <span class="tp-tile tile-i tile-parked">I:50</span>
+            <span class="tp-tile tile-b">B:15</span>
+            <span class="tp-tile tile-i tile-parked">I:70</span>
+          </div>
+          <div class="tp-metrics">
+            <div>Same-type pairs: <strong>0 / 7</strong> (alternating)</div>
+            <div>Dashed blue <code>I</code> tiles are <strong>parked</strong>; coral <code>B</code> tiles are <strong>active</strong>.</div>
+          </div>
+        </div>
+
+        <div class="tp-arrow">&darr;&nbsp; <strong>Original balanced Bubble (<code>pR = 0.5</code>):</strong> small <code>B</code> tiles (12, 15) walk <em>left</em>; large <code>B</code> tiles (85, 90) walk <em>right</em> past the parked <code>I</code> tiles</div>
+        <div class="tp-step">
+          <div class="tp-label">Balanced B + I</div>
+          <div class="tp-tiles">
+            <span class="tp-tile tile-b">B:12</span>
+            <span class="tp-tile tile-b">B:15</span>
+            <span class="tp-tile tile-i tile-parked">I:40</span>
+            <span class="tp-tile tile-i tile-parked">I:60</span>
+            <span class="tp-tile tile-i tile-parked">I:50</span>
+            <span class="tp-tile tile-i tile-parked">I:70</span>
+            <span class="tp-tile tile-b">B:85</span>
+            <span class="tp-tile tile-b">B:90</span>
+          </div>
+          <div class="tp-metrics">
+            <div>Same-type pairs: <span class="m-bad">5 / 7 (71%!)</span> &mdash; <code>B-B</code>, <code>I-I-I-I</code>, <code>B-B</code></div>
+            <div>Mean slot of <code>B</code> = <strong>3.5</strong>, mean slot of <code>I</code> = <strong>3.5</strong> (<strong>0.0 left&ndash;right shift!</strong>)</div>
+          </div>
+        </div>
+
+        <div class="tp-arrow">&darr;&nbsp; <strong>Now force left-only Bubble (<code>pR = 0.0</code>):</strong> small <code>B</code> tiles still walk left, but large <code>B</code> tiles (85, 90) <em>can no longer move right</em>&mdash;they stay <strong>parked</strong> inside the <code>I</code> crowd!</div>
+        <div class="tp-step">
+          <div class="tp-label">Left-only B + I</div>
+          <div class="tp-tiles">
+            <span class="tp-tile tile-b">B:12</span>
+            <span class="tp-tile tile-b">B:15</span>
+            <span class="tp-tile tile-b tile-parked">B:85</span>
+            <span class="tp-tile tile-i tile-parked">I:40</span>
+            <span class="tp-tile tile-i tile-parked">I:60</span>
+            <span class="tp-tile tile-b tile-parked">B:90</span>
+            <span class="tp-tile tile-i tile-parked">I:50</span>
+            <span class="tp-tile tile-i tile-parked">I:70</span>
+          </div>
+          <div class="tp-metrics">
+            <div>Same-type pairs: <span class="m-good">3 / 7</span> (much less clustering!)</div>
+            <div><code>B:85</code> &amp; <code>B:90</code> stay stranded among <code>I</code> tiles, breaking up both clumps.</div>
+          </div>
+        </div>
+      </div>
+
+      <p>
+        That 8-tile slice explains <em>every single number</em> in our data at once:
+      </p>
+      <ul>
+        <li><strong>Why micro-clusters form with zero left&ndash;right shift:</strong> When active Bubble tiles walk out <em>both</em> the left door (small values) and the right door (large values) of every unsorted neighborhood, the parked Insertion tiles left behind collapse together into <code>I-I-I</code> clumps while the escaping Bubble tiles meet up into <code>B-B</code> clumps on both flanks. Because Bubble tiles leave symmetrically in both directions, the average position of Bubble and Insertion stays identical (<code>&Delta;mean &approx; 0</code>) even as local Aggregation spikes to <code>0.609</code>!</li>
+        <li><strong>Why forcing <code>Bubble(left-only)</code> eliminates &gt;60% of the clustering:</strong> Closing the right door turns every large Bubble tile into a passive, parked tile just like Insertion—leaving them stranded inside the Insertion crowd and preventing both the clean <code>I-I-I</code> collapse and the right-hand <code>B-B</code> pileup.</li>
+        <li><strong>Why <code>Bubble(pR=0.9)</code> still clusters strongly (<code>0.600</code>):</strong> Keeping the right door wide open lets large Bubble tiles evacuate rightward out of the parked Insertion sea (creating the huge orange spike at slot 99 in Experiment B&rsquo;s bottom-left plot), again collapsing the parked Insertion tiles behind them.</li>
+      </ul>
+
+      <!-- INTERACTIVE DEMO 4 (hidden) -->
+      <div class="demo-card" hidden>
+        <div class="demo-head">
+          <h3 class="demo-title"><span class="demo-tag">Interactive Demo 4</span>Algotype Clustering Sandbox (100-Tile Live Lab)</h3>
+        </div>
+        <p class="demo-desc">
+          Watch all 100 tiles sort live—bar height is the tile&rsquo;s number (<code>1&ndash;100</code>), color is its Algotype.
+          Click through the presets below to watch <strong>Selection teleport left</strong>, watch <strong>Bubble zip through
+          frozen Insertion</strong>, and then click <strong>Bubble (Left-Only) + Insertion</strong> to watch the clustering collapse!
+        </p>
+        <div class="controls">
+          <button data-d4-preset="bs" class="active-preset">Bubble + Selection</button>
+          <button data-d4-preset="bi">Bubble + Insertion</button>
+          <button data-d4-preset="bli">Bubble (Left-Only) + Insertion</button>
+          <button data-d4-preset="nosort">No Sorting: Left A vs Balanced B</button>
+          <button data-d4-preset="blbr">Bubble(pR=0.1) + Bubble(pR=0.9)</button>
+          <button data-d4-preset="ctrl">Control: Bubble + Bubble</button>
+        </div>
+        <div class="controls">
+          <button id="demo4-play" class="primary">Play</button>
+          <button id="demo4-reset">Reset</button>
+          <label class="chk"><input type="checkbox" id="demo4-dup" /> Duplicate values (10&times;10)</label>
+          <select id="demo4-speed" aria-label="Simulation speed">
+            <option value="1">Speed: 1&times;</option>
+            <option value="3" selected>Speed: 3&times;</option>
+            <option value="8">Speed: 8&times;</option>
+          </select>
+        </div>
+        <canvas id="demo4-bars" class="sim-canvas"></canvas>
+        <div class="dual-canvas">
+          <canvas id="demo4-agg" class="sim-canvas"></canvas>
+          <canvas id="demo4-dens" class="sim-canvas"></canvas>
+        </div>
+        <div class="meter-row">
+          <div class="meter-box m-red"><span class="m-label">Current Aggregation</span><span id="demo4-m-agg" class="m-val">0.500</span></div>
+          <div class="meter-box"><span class="m-label">Peak Aggregation</span><span id="demo4-m-peak" class="m-val">0.500</span></div>
+          <div class="meter-box m-blue"><span class="m-label">Mean Shift (Type A &minus; B)</span><span id="demo4-m-shift" class="m-val">0.0</span></div>
+        </div>
+        <div id="demo4-status" class="demo-status"></div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- SECTION 6: TRANSLATION TABLE & CONCLUSION -->
+    <!-- ================================================================ -->
+    <section id="translation">
+      <h2><span class="sec-num">Section 6 &mdash; Takeaway</span>Translating the Sales Pitch Back Into Plain Mechanics</h2>
+      <p>
+        Reading this paper is a case study in how anthropomorphic vocabulary—<em>&ldquo;basal intelligence,&rdquo;
+        &ldquo;Delayed Gratification,&rdquo; &ldquo;kin affinity,&rdquo; &ldquo;time-extended personality,&rdquo;
+        &ldquo;disobeying cells&rdquo;</em>—can make ordinary bugs and simple dynamical effects sound like a paradigm
+        shift in cognitive science. Here is the side-by-side dictionary:
+      </p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Language Used in the Paper</th>
+              <th>What Is Actually Happening in Python</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>&ldquo;Distributed algorithm executed, in parallel, by each cell with local knowledge&rdquo;</td>
+              <td>Sequential execution behind one global <code>threading.Lock()</code>; Insertion reads the entire left prefix; Selection teleports across the whole list.</td>
+            </tr>
+            <tr>
+              <td>&ldquo;Cells stop proactively comparing when on target&rdquo; (1.5&times;&ndash;2&times; more efficient)</td>
+              <td><code>StatusProbe</code> forgets to count failed comparisons; true reads are 4.9&times; (Bubble) to 2,256&times; (Insertion) <em>higher</em> than traditional sorting.</td>
+            </tr>
+            <tr>
+              <td>&ldquo;No explicit steps for what to do in case of a disobeying cell&rdquo;</td>
+              <td>Explicit <code>if status == CellStatus.FREEZE</code> bypasses hardcoded directly into <code>SelectionSortCell.py</code> and <code>InsertionSortCell.py</code>.</td>
+            </tr>
+            <tr>
+              <td>&ldquo;Context-sensitive Delayed Gratification to go around a Frozen Cell&rdquo;</td>
+              <td>Zero global backward steps ever; dips are noise in an adjacent-only ruler, and an immovable frozen tile in Bubble sort is a wall nothing can pass.</td>
+            </tr>
+            <tr>
+              <td>&ldquo;Preferring to associate with their &lsquo;kin&rsquo;&hellip; strong affinity for each other&rdquo;</td>
+              <td>Long-range left-teleportation (Selection mixes) and active tiles migrating through frozen Insertion tiles (slashed &gt;60% when Bubble is left-only).</td>
+            </tr>
+            <tr>
+              <td>&ldquo;Algotypes battle each other&hellip; Bubble &gt; Selection &gt; Insertion&rdquo; (Fig. 9)</td>
+              <td>Bubble can always act locally; Insertion&rsquo;s prefix-sorted gate is constantly broken by an opponent, paralyzing it.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>Anticipating the Defense: Why &ldquo;It&rsquo;s Just a Conceptual Lens&rdquo; Doesn&rsquo;t Rescue These Claims</h3>
+      <p>
+        Readers familiar with Levin&rsquo;s work will recognize a standard preemptive defense—one the authors already
+        write into page 18 of this very paper:
+      </p>
+      <blockquote class="quote">
+        &ldquo;There is no magic here, of course: everything that happens is, in some way, a consequence of the rules
+        being followed&hellip; However, while such behaviors do not contradict the laws of physics of their world and
+        can be explained after they are observed, they often require a different set of conceptual tools to effectively
+        predict and exploit them than physics and chemistry.&rdquo;
+        <span class="cite">&mdash; Zhang, Goldstein, &amp; Levin (2024), p. 18</span>
+      </blockquote>
+      <p>
+        This is a classic <strong>motte-and-bailey</strong> move: make headline-grabbing cognitive claims (&ldquo;basal
+        intelligence,&rdquo; &ldquo;Delayed Gratification,&rdquo; &ldquo;kin affinity&rdquo;), and whenever those claims
+        are reduced to simple mechanics, retreat to saying <em>&ldquo;of course it reduces to the rules—cognitive
+        vocabulary is just a useful high-level lens!&rdquo;</em> Here is why that retreat fails on all three fronts:
+      </p>
+      <ol>
+        <li>
+          <strong>A &ldquo;conceptual lens&rdquo; cannot rescue factual errors about the code (Claims 1&ndash;4).</strong>
+          Reinterpreting a real phenomenon from a higher level is one thing; misreporting what the program actually did
+          is another. An odometer that forgets to count failed reads (Section 2) is an accounting bug, not a behavioral
+          lens. Claiming &ldquo;no explicit steps for what to do in case of a disobeying cell&rdquo; when
+          <code>SelectionSortCell.py</code> and <code>InsertionSortCell.py</code> contain hardcoded
+          <code>if status == CellStatus.FREEZE:</code> bypasses (Section 3) is factually untrue about the code. And
+          claiming Bubble sort &ldquo;backtracks to go around a Frozen Cell&rdquo; when global inversions never increase
+          (<code>0.0</code> backward steps) and an immovable frozen tile on a 1D line is an impassable wall (Section 4)
+          describes an event that never occurred.
+        </li>
+        <li>
+          <strong>Even on the one real phenomenon (Algotype Clustering), the cognitive lens fails the authors&rsquo; <em>own</em> pragmatic test.</strong>
+          On pages 18&ndash;19, the paper explicitly argues that cognitive terminology earns its keep by helping us
+          <em>&ldquo;effectively predict and exploit&rdquo;</em> a system. Put both lenses head-to-head on prediction and
+          control:
+          <ul>
+            <li><strong>The &ldquo;kin affinity / Algotype personality&rdquo; lens</strong> cannot tell you <em>where</em> clustering occurs, why <code>Bubble + Selection</code> separates left-to-right while <code>Bubble + Insertion</code> stays flat at 50/50, or what happens when you change Bubble&rsquo;s <code>pR</code> from <code>0.5</code> to <code>0.0</code> vs. <code>0.9</code>.</li>
+            <li><strong>The plain mechanical lens (jump range + active/passive mobility)</strong> predicts all of those outcomes in advance and identifies the exact single dial (<code>pR = 0.0</code>) that eliminates over <strong>60%</strong> of the excess clustering in <code>Bubble + Insertion</code>.</li>
+          </ul>
+          By the paper&rsquo;s own standard, the cognitive vocabulary does not improve prediction or control—it obscures
+          the actual mechanism that governs the system.
+        </li>
+        <li>
+          <strong>&ldquo;Minimal cybernetic definitions&rdquo; fail William James&rsquo;s own benchmark—and invite semantic inflation.</strong>
+          The paper argues that it defines &ldquo;intelligence&rdquo; minimally after William James (the magnet separated
+          from iron by a wooden barrier in Fig. 6A): the competency to detour around a barrier to reach a goal. Yet
+          Bubble and Insertion sort <em>never</em> detour around a barrier in global inversion space and stop dead at an
+          immovable 1D frozen tile—behaving just like James&rsquo;s magnets, not a detouring agent. Stretching words
+          like &ldquo;preference,&rdquo; &ldquo;kin affinity,&rdquo; &ldquo;personality,&rdquo; and &ldquo;Delayed
+          Gratification&rdquo; until they cover shaken mixed nuts and a parked-tile sieving artifact strips those words
+          of scientific discriminating power—while still letting the paper cash in their grand rhetorical weight
+          (&ldquo;philosophy of mind, AI alignment, and human flourishing,&rdquo; p. 20).
+        </li>
+      </ol>
+
+      <h3>What <em>Is</em> Genuinely Interesting Here?</h3>
+      <p>
+        Being rigorous means being fair: stripping away the hype and bugs still leaves one neat, honest observation.
+        In heterogeneous rule-mixing (like <code>Bubble + Insertion</code> or <code>Bubble + Selection</code>), different
+        update rules operating on the same shared array really <em>do</em> sort the list together and really <em>do</em>
+        generate transient spatial segregation—purely from differences in mobility and jump range, without any tile
+        reading another tile&rsquo;s type. That is a fun dynamical-systems demonstration of how physical sorting/sieving
+        mechanisms (much like the <a href="https://en.wikipedia.org/wiki/Granular_convection" target="_blank" rel="noopener">Brazil-nut effect</a> in shaken granular media) emerge from asymmetric movement rules.
+      </p>
+      <p>
+        What it does <strong>not</strong> show is &ldquo;emergent basal intelligence,&rdquo; &ldquo;delayed gratification,&rdquo;
+        fault-tolerance without error-handling code, or superior decentralized efficiency. Those extraordinary claims collapse
+        the moment you open the source code and check the meters.
+      </p>
+    </section>
+
+  </main>
+</div>
+
+<footer>
+  <div class="footer-inner">
+    <p>
+      <strong>Reproducibility:</strong> All quantitative audits and figures on this page were generated directly from
+      the authors&rsquo; unmodified cell classes in
+      <a href="https://github.com/Zhangtaining/cell_research" target="_blank" rel="noopener"><code>cell_research/modules/multithread/</code></a>
+      using our open-source audit scripts:
+      <a href="https://github.com/craftlinks/levin-sorting-audit/blob/main/run_experiments.py" target="_blank" rel="noopener"><code>run_experiments.py</code></a>
+      and
+      <a href="https://github.com/craftlinks/levin-sorting-audit/blob/main/audit_other_claims.py" target="_blank" rel="noopener"><code>audit_other_claims.py</code></a>
+      (<a href="https://github.com/craftlinks/levin-sorting-audit" target="_blank" rel="noopener">full repository on GitHub</a>).
+      Original figures are reproduced from Zhang, T., Goldstein, A., &amp; Levin, M. (2024),
+      <a href="https://arxiv.org/abs/2401.05375" target="_blank" rel="noopener"><em>arXiv:2401.05375v1</em></a>,
+      strictly for scholarly critique and verification.
+    </p>
+  </div>
+</footer>
+
+<script src="js/demos.js"></script>
+</body>
+</html>

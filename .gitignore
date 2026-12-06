@@ -1,0 +1,11 @@
+# Python environments & caches
+.venv/
+__pycache__/
+*.pyc
+
+# Upstream assets fetched locally (not re-distributed in this repo)
+2401.05375v1.pdf
+cell_research/
+
+# Generated intermediate plots (published copies live in docs/img/)
+results/
