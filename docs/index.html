@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Sorting Out the Hype: A Code-Level Audit of Levin et al. (2024)</title>
+  <title>Sorting Out the Hype: A Code-Level Audit of Zhang, Goldstein, &amp; Levin (2024/2025)</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -12,13 +12,15 @@
   <div class="hero-inner">
     <h1>Sorting Out the Hype: Do Classical Sorting Algorithms Really Exhibit &ldquo;Basal Intelligence&rdquo;?</h1>
     <p class="subtitle">
-      A line-by-line investigation of Zhang, Goldstein, &amp; Levin&rsquo;s 2024 paper
-      <em>&ldquo;Classical Sorting Algorithms as a Model of Morphogenesis&rdquo;</em> (<a href="https://arxiv.org/abs/2401.05375" target="_blank" rel="noopener">arXiv:2401.05375</a>).
-      We walk through every metric from first principles, compare the paper&rsquo;s verbatim claims against
-      its own GitHub code, and show the controlled experiments that isolate what is really going on.
+      A line-by-line investigation of Zhang, Goldstein, &amp; Levin&rsquo;s peer-reviewed paper
+      <em>&ldquo;Classical sorting algorithms as a model of morphogenesis&rdquo;</em>
+      (<a href="https://journals.sagepub.com/doi/10.1177/10597123241269740" target="_blank" rel="noopener"><em>Adaptive Behavior</em>, 2025, Vol. 33(1), pp. 25&ndash;54</a>;
+      online Aug 2024; preprint <a href="https://arxiv.org/abs/2401.05375" target="_blank" rel="noopener">arXiv:2401.05375</a>).
+      We walk through every metric from first principles, compare the published paper&rsquo;s verbatim claims and
+      pseudocode against its own GitHub repository, and show the controlled experiments that isolate what is really going on.
     </p>
     <div class="meta-bar">
-      <span><strong>Paper audited:</strong> Zhang, Goldstein, &amp; Levin (2024), <a href="https://arxiv.org/abs/2401.05375" target="_blank" rel="noopener">arXiv:2401.05375</a></span>
+      <span><strong>Published paper:</strong> <a href="https://journals.sagepub.com/doi/10.1177/10597123241269740" target="_blank" rel="noopener"><em>Adaptive Behavior</em> 33(1), 25&ndash;54</a> (<a href="https://arxiv.org/abs/2401.05375" target="_blank" rel="noopener">arXiv</a>)</span>
       <span><strong>Original repo:</strong> <a href="https://github.com/Zhangtaining/cell_research" target="_blank" rel="noopener">Zhangtaining/cell_research</a></span>
       <span><strong>Audit code &amp; scripts:</strong> <a href="https://github.com/craftlinks/levin-sorting-audit" target="_blank" rel="noopener">craftlinks/levin-sorting-audit</a></span>
     </div>
@@ -49,8 +51,10 @@
     <section id="summary">
       <h2><span class="sec-num">Overview</span>Summary</h2>
       <p>
-        In January 2024, Taining Zhang, Adam Goldstein, and Michael Levin published a widely discussed preprint claiming that
-        ordinary textbook sorting algorithms—Bubble, Insertion, and Selection sort—exhibit surprising hallmarks of
+        In 2024, Taining Zhang, Adam Goldstein, and Michael Levin posted a widely discussed preprint—subsequently
+        published after peer review in <em>Adaptive Behavior</em> (Vol. 33(1), pp. 25&ndash;54, 2025;
+        <a href="https://journals.sagepub.com/doi/10.1177/10597123241269740" target="_blank" rel="noopener">DOI: 10.1177/10597123241269740</a>)—claiming that
+        ordinary textbook sorting algorithms (Bubble, Insertion, and Selection sort) exhibit surprising hallmarks of
         <strong>&ldquo;basal intelligence&rdquo;</strong> when each number in a list is turned into an autonomous
         &ldquo;cell.&rdquo; Specifically, the paper reports that these &ldquo;cell-view&rdquo; algorithms are
         <em>more efficient</em> than standard sorting, <em>more robust</em> to broken elements without any error-handling
@@ -59,10 +63,14 @@
         spontaneously cluster together even though they cannot sense each other&rsquo;s type.
       </p>
       <p>
-        Extraordinary claims deserve an extraordinary look under the hood. When we audited the authors&rsquo; official
-        Python repository (<code>cell_research</code>) and ran controlled follow-up experiments, a very different story
-        emerged. Most of the paper&rsquo;s headline findings turn out to be either <strong>direct coding/accounting bugs</strong>,
-        <strong>artifacts of a nearsighted metric</strong>, or <strong>mundane mechanical effects dressed up in cognitive metaphors</strong>.
+        Extraordinary claims deserve an extraordinary look under the hood. We audited both the arXiv preprint and the
+        final peer-reviewed <em>Adaptive Behavior</em> publication against the authors&rsquo; official Python repository
+        (<code>cell_research</code>), and ran controlled follow-up experiments. <strong>Every single flaw below survived
+        peer review unchanged</strong>—and several pseudocode additions introduced during revision directly contradict
+        the GitHub code. Most of the paper&rsquo;s headline findings turn out to be either <strong>direct
+        coding/accounting bugs</strong>, <strong>artifacts of a nearsighted metric</strong>, or <strong>mundane
+        mechanical effects dressed up in cognitive metaphors</strong>. <em>(All page citations below refer to the
+        published Adaptive Behavior pagination, pp. 25&ndash;54.)</em>
       </p>
 
       <div class="table-wrap">
@@ -76,27 +84,27 @@
           </thead>
           <tbody>
             <tr>
-              <td><strong>1. Parallel, distributed, locally sensing &ldquo;cells&rdquo;</strong> (pp. 4, 8)</td>
+              <td><strong>1. Parallel, distributed, locally sensing &ldquo;cells&rdquo;</strong> (pp. 27, 30, 32)</td>
               <td><span class="pill pill-fail">False in code</span></td>
-              <td>Every thread grabs one global <code>threading.Lock()</code> on line 1 of <code>move()</code>. Zero parallel work occurs. Insertion scans the entire left prefix; Selection teleports across the whole list.</td>
+              <td>Every thread grabs one global <code>threading.Lock()</code> on line 1 of <code>move()</code>. Zero parallel work occurs (which p. 41 even concedes). Insertion scans the entire left prefix; Selection teleports across the whole list; published p. 30 pseudocode contradicts the repo.</td>
             </tr>
             <tr>
-              <td><strong>2. Cell-view is 1.5&times;&ndash;2.03&times; more efficient when counting reads + swaps</strong> (p. 11, Fig. 4)</td>
+              <td><strong>2. Cell-view is 1.5&times;&ndash;2.03&times; more efficient when counting reads + swaps</strong> (p. 34, Fig. 4)</td>
               <td><span class="pill pill-fail">Accounting bug</span></td>
               <td><code>StatusProbe</code> only increments when <code>should_move()</code> is <code>True</code>. Failed reads are never billed. True reads + swaps are <strong>4.9&times; higher</strong> for Bubble and <strong>2,256&times; higher</strong> for Insertion.</td>
             </tr>
             <tr>
-              <td><strong>3. Robust to broken cells with &ldquo;no explicit steps&rdquo; to handle them</strong> (pp. 11, 16, Fig. 5)</td>
+              <td><strong>3. Robust to broken cells with &ldquo;no explicit steps&rdquo; to handle them</strong> (pp. 34&ndash;36, 41, Fig. 5)</td>
               <td><span class="pill pill-fail">Contradicted</span></td>
-              <td>Both <code>SelectionSortCell.py</code> and <code>InsertionSortCell.py</code> contain explicit <code>if status == CellStatus.FREEZE</code> bypass code. Removing those lines causes errors to explode by 10&times;&ndash;15&times;. Fig. 5B also pits movable cell-view against immovable traditional baselines.</td>
+              <td>Both <code>SelectionSortCell.py</code> and <code>InsertionSortCell.py</code> contain explicit <code>if status == CellStatus.FREEZE</code> bypass code (omitted from p. 30 pseudocode). Removing those lines causes errors to explode by 10&times;&ndash;15&times;. Fig. 5b also pits passive (movable) cell-view against stuck (immovable) traditional baselines (confirmed by p. 31 pseudocode).</td>
             </tr>
             <tr>
-              <td><strong>4. Context-sensitive &ldquo;Delayed Gratification&rdquo; around barriers</strong> (pp. 12, 16, Figs. 6&ndash;7)</td>
+              <td><strong>4. Context-sensitive &ldquo;Delayed Gratification&rdquo; around barriers</strong> (pp. 35, 38, 40&ndash;41, Figs. 6&ndash;7)</td>
               <td><span class="pill pill-fail">Metric artifact</span></td>
-              <td>Across 100% of swaps, Bubble, Insertion, and Selection make <strong>0.0</strong> backward steps in global order (inversions). Apparent &ldquo;dips&rdquo; come purely from a nearsighted adjacent-pair metric—and in Bubble sort, an immovable frozen cell is a brick wall nothing ever &ldquo;goes around.&rdquo;</td>
+              <td>Across 100% of swaps, Bubble, Insertion, and Selection make <strong>0.0</strong> backward steps in global order (inversions). Apparent &ldquo;dips&rdquo; come purely from a nearsighted adjacent-pair metric—and in Bubble sort, a stuck frozen cell is a brick wall nothing ever &ldquo;goes around.&rdquo;</td>
             </tr>
             <tr>
-              <td><strong>5. Chimeric arrays exhibit unexpected &ldquo;kin affinity&rdquo; clustering</strong> (pp. 13&ndash;18, Fig. 8)</td>
+              <td><strong>5. Chimeric arrays exhibit unexpected &ldquo;kin affinity&rdquo; clustering</strong> (pp. 35, 37, 42&ndash;45, Figs. 8&ndash;10)</td>
               <td><span class="pill pill-warn">Real data, overhyped</span></td>
               <td>The statistical bulge (0.50 &rarr; ~0.60&ndash;0.65) is genuinely reproducible, but it is not mysterious affinity: Selection mixes are <strong>global left-teleportation</strong>; Bubble+Insertion is <strong>active-vs-passive mobility</strong>. Making Bubble left-only cuts Bubble+Insertion clustering by <strong>&gt;60%</strong>.</td>
             </tr>
@@ -190,7 +198,7 @@
         <div class="primer-card">
           <h4>Algotypes &amp; Frozen Cells</h4>
           <p><strong>Algotype:</strong> Which of the three rules above a tile obeys. In &ldquo;chimeric&rdquo; runs, 50 tiles follow one rule and 50 follow another in the same row.</p>
-          <p><strong>Frozen Cell:</strong> A damaged tile. Either <em>movable</em> (won&rsquo;t initiate swaps itself, but neighbors can move it) or <em>immovable</em> (glued to its slot forever).</p>
+          <p><strong>Frozen Cell:</strong> A damaged tile. Either <em>passive / movable</em> (won&rsquo;t initiate swaps itself, but neighbors can move it) or <em>stuck / immovable</em> (glued to its slot forever).</p>
         </div>
       </div>
 
@@ -236,7 +244,7 @@
             &ldquo;First, instead of a central algorithm operating on an array of numbers it can see and control in its
             entirety, we implement a distributed algorithm that is executed, in parallel, by each number (i.e., cell)
             with local knowledge of its environment.&rdquo;
-            <span class="cite">&mdash; Zhang, Goldstein, &amp; Levin (2024), p. 4 (see also p. 8 &amp; Fig. 2)</span>
+            <span class="cite">&mdash; Zhang, Goldstein, &amp; Levin (2025), <em>Adaptive Behavior</em> 33(1), p. 27 (see also p. 30 &amp; Fig. 2)</span>
           </blockquote>
         </div>
         <div class="box box-reality">
@@ -280,12 +288,13 @@
         than writing <code>random.choice(cells).move()</code> in a normal loop:
       </p>
       <ul>
-        <li><strong>Uncontrolled scheduler bias:</strong> Operating-system mutex wakeups and Python&rsquo;s GIL are not guaranteed to pick threads uniformly, making results depend on CPU load and kernel scheduling.</li>
-        <li><strong>Not even &ldquo;local knowledge&rdquo;:</strong> Only <code>BubbleSortCell</code> actually uses local neighbor vision. <code>InsertionSortCell.is_enable_to_move()</code> inspects <em>every tile from index 0 to its own position</em> (global prefix vision), and <code>SelectionSortCell</code> reads and teleports directly across arbitrary distances to <code>ideal_position</code>.</li>
+        <li><strong>Uncontrolled scheduler bias &mdash; and published pseudocode that doesn&rsquo;t match the repo:</strong> Operating-system mutex wakeups and Python&rsquo;s GIL do not guarantee uniform scheduling across threads. In the published <em>Adaptive Behavior</em> revision (p. 30), the authors added a claim that each thread generates a random number <code>&lt; 0.5</code> <em>before</em> acquiring the lock—and printed Bubble pseudocode checking only <code>currentPosition + 1</code> (right-only). Neither exists in their GitHub code: all three cell classes call <code>self.lock.acquire()</code> unconditionally on line 1, and <code>BubbleSortCell.py</code> flips a 50/50 left/right coin <em>inside</em> the lock.</li>
+        <li><strong>Even the published Discussion concedes it is just a locked random picker:</strong> On p. 41, a paragraph added during revision acknowledges that <em>&ldquo;our Cell-View sorting algorithms could be considered part of the random sorting algorithm class, because random threads can gain the lock to perform their own logic.&rdquo;</em></li>
+        <li><strong>Not even &ldquo;local knowledge&rdquo;:</strong> Only <code>BubbleSortCell</code> actually uses local neighbor vision. <code>InsertionSortCell.is_enable_to_move()</code> inspects <em>every tile from index 0 to its own position</em> (global prefix vision), and <code>SelectionSortCell</code> reads and teleports directly across arbitrary distances to <code>ideal_position</code> (renamed <em>&ldquo;current target position&rdquo;</em> in the published captions).</li>
       </ul>
 
       <figure class="fig-card">
-        <span class="fig-sublabel">Original Paper &mdash; Figure 2 (p. 23)</span>
+        <span class="fig-sublabel">Original Paper &mdash; Figure 2 (p. 32)</span>
         <img src="img/paper_fig2.png" alt="Paper Figure 2 showing traditional vs cell-view sorting algorithms" />
         <figcaption>
           <strong>Original Figure 2:</strong> Notice panel (B) shows two Bubble swaps happening simultaneously, implying
@@ -335,7 +344,7 @@
             sort respectively&hellip; This is likely because traditional algorithms are using each element to compare with
             other elements, while cell-view algorithms will stop proactively comparing with other cells when they are on
             the target position.&rdquo;
-            <span class="cite">&mdash; Zhang, Goldstein, &amp; Levin (2024), p. 11 &amp; Fig. 4B</span>
+            <span class="cite">&mdash; Zhang, Goldstein, &amp; Levin (2025), <em>Adaptive Behavior</em> 33(1), p. 34 &amp; Fig. 4(b)</span>
           </blockquote>
         </div>
         <div class="box box-reality">
@@ -428,7 +437,7 @@
       <figure class="fig-card">
         <div class="fig-pair">
           <div>
-            <span class="fig-sublabel">Original Paper &mdash; Figure 4 (p. 26)</span>
+            <span class="fig-sublabel">Original Paper &mdash; Figure 4 (p. 34)</span>
             <img src="img/paper_fig4.png" alt="Paper Figure 4 efficiency comparison" />
           </div>
           <div>
@@ -437,7 +446,7 @@
           </div>
         </div>
         <figcaption>
-          <strong>Comparison:</strong> Top, Figure 4B from the paper. Bottom, our audit reproducing the exact
+          <strong>Comparison:</strong> Top, Figure 4(b) from the paper. Bottom, our audit reproducing the exact
           pink bars when failed reads are omitted—and revealing on a <em>logarithmic</em> scale that cell-view Insertion
           actually performs over <strong>11 million</strong> uncounted prefix comparisons per 100-tile sort.
           <em>(Click any figure to view full screen.)</em>
@@ -486,7 +495,7 @@
             traditional versions&hellip; In addition, our cell-view algorithms contained no explicit steps for what to do
             in case of a disobeying cell, or even any steps for assaying whether any of their actions have had the
             desired effect in the first place.&rdquo;
-            <span class="cite">&mdash; Zhang, Goldstein, &amp; Levin (2024), pp. 11 &amp; 16</span>
+            <span class="cite">&mdash; Zhang, Goldstein, &amp; Levin (2025), <em>Adaptive Behavior</em> 33(1), pp. 34 &amp; 41</span>
           </blockquote>
         </div>
         <div class="box box-reality">
@@ -504,30 +513,34 @@
       </p>
       <ol>
         <li>
-          <strong>Explicit <code>CellStatus.FREEZE</code> bypasses in the code:</strong> Look at the exact lines below.
+          <strong>Explicit <code>CellStatus.FREEZE</code> bypasses in the code (omitted from published pseudocode):</strong> Look at the exact lines below.
           Healthy Selection cells literally check whether the target cell has <code>status == CellStatus.FREEZE</code>
           and increment <code>ideal_position += 1</code> to step past it. Healthy Insertion cells literally check
           <code>status == CellStatus.FREEZE</code> inside <code>is_enable_to_move()</code> and reset <code>prev = -1; continue</code>
-          so the frozen cell doesn&rsquo;t block everything to its right.
+          so the frozen cell doesn&rsquo;t block everything to its right. Notably, the pseudocode added on p. 30 of the
+          published <em>Adaptive Behavior</em> paper omits both of these <code>FREEZE</code> checks completely.
         </li>
         <li>
-          <strong>Apples-to-oranges comparison in Fig. 5B (&ldquo;Movable Frozen Cells&rdquo;):</strong> Look closely at the
-          blue &ldquo;Traditional&rdquo; bars in Figure 5B and Figure 5C of the paper—the numbers are <strong>100% identical</strong>
+          <strong>Apples-to-oranges comparison in Fig. 5(b) (&ldquo;Passive / Movable Frozen Cells&rdquo;):</strong> Look closely at the
+          blue &ldquo;Traditional&rdquo; bars in Figure 5(b) and Figure 5(c) of the paper—the numbers are <strong>100% identical</strong>
           (<code>2.85, 2.93, 10.8</code> for 1 frozen cell; <code>4.71, 4.65, 16.33</code> for 2; <code>6.44, 6.38, 21.66</code> for 3).
           Indeed, in <code>analysis/frozen_success_compare.py</code> (lines 36&ndash;39), the <code>movable</code> branch for
-          traditional algorithms is commented out and always loads the <code>cannot_move</code> (immovable) dataset! So Fig. 5B
-          compares cell-view algorithms <em>allowed to move the broken tile</em> against traditional algorithms <em>forbidden from moving it</em>.
+          traditional algorithms is commented out and always loads the <code>cannot_move</code> (immovable) dataset—and the
+          published paper&rsquo;s own new swap pseudocode on <strong>p. 31</strong> explicitly confirms this in print,
+          defining <code>Traditional</code> as <code>if i in frozenList or j in frozenList: return</code> (always stuck/immovable!).
+          So Fig. 5(b) compares cell-view algorithms <em>allowed to move the broken tile</em> against traditional algorithms
+          <em>forbidden from moving it</em>.
           <br/>
           <strong>What happens when we fix this comparison?</strong> We ran 60 trials giving traditional sorting the
-          <em>same</em> movable-frozen rule (a frozen tile won&rsquo;t initiate a swap itself, but can be moved whenever a
+          <em>same</em> passive (movable) frozen-cell rule (a frozen tile won&rsquo;t initiate a swap itself, but can be moved whenever a
           healthy tile swaps with it). Under that fair rule, traditional sorting averages <strong>0.00 / 0.52 / 1.02</strong>
           error for Bubble, <strong>0.95 / 1.83 / 2.72</strong> for Insertion, and <strong>0.00 / 0.03 / 0.07</strong> for
-          Selection across 1, 2, and 3 frozen cells—<strong>completely wiping out the claimed Fig. 5B advantage</strong>
+          Selection across 1, 2, and 3 frozen cells—<strong>completely wiping out the claimed Fig. 5(b) advantage</strong>
           (tying cell-view Bubble identically and decisively beating the paper&rsquo;s cell-view Insertion
           <code>1.67 / 5.28 / 9.96</code> and Selection <code>2.24 / 4.36 / 13.24</code>).
         </li>
         <li>
-          <strong>Even in their own Fig. 5B, cell-view doesn&rsquo;t always win:</strong> Despite the text claiming
+          <strong>Even in their own Fig. 5(b), cell-view doesn&rsquo;t always win:</strong> Despite the text claiming
           &ldquo;all the cell-view sorting algorithms exhibited less monotonicity error,&rdquo; their own chart shows
           cell-view Insertion having <em>higher</em> error than traditional at 2 frozen cells (<code>5.28 vs 4.65</code>)
           and 3 frozen cells (<code>9.96 vs 6.38</code>).
@@ -565,7 +578,7 @@
       <figure class="fig-card">
         <div class="fig-pair">
           <div>
-            <span class="fig-sublabel">Original Paper &mdash; Figure 5 (p. 27)</span>
+            <span class="fig-sublabel">Original Paper &mdash; Figure 5 (p. 36)</span>
             <img src="img/paper_fig5.png" alt="Paper Figure 5 frozen cell error tolerance" />
           </div>
           <div>
@@ -595,7 +608,7 @@
             it in a manner that temporarily takes one further from the goal (Delayed Gratification)&hellip; This reveals
             that Bubble and Insertion sort deploy Delayed Gratification in a context-sensitive manner &ndash; they do more
             backtracking when faced with defective cells and are not randomly back-tracking through their space.&rdquo;
-            <span class="cite">&mdash; Zhang, Goldstein, &amp; Levin (2024), pp. 12 &amp; 16</span>
+            <span class="cite">&mdash; Zhang, Goldstein, &amp; Levin (2025), <em>Adaptive Behavior</em> 33(1), pp. 35 &amp; 41</span>
           </blockquote>
         </div>
         <div class="box box-reality">
@@ -656,7 +669,7 @@
         Across 60 full 100-tile runs with zero frozen cells, Bubble sort produces an average of <strong>629.3</strong>
         apparent &ldquo;Delayed Gratification&rdquo; dips in Adjacent Sortedness—and <strong>0.0</strong> backward steps
         in true global inversions. Even <em>traditional top-down Selection sort</em> with zero barriers scores the highest
-        &ldquo;Delayed Gratification&rdquo; of any algorithm in the entire paper (<code>6.10</code> in Fig. 7C)!
+        &ldquo;Delayed Gratification&rdquo; of any algorithm in the entire paper (<code>6.10</code> in Fig. 7(c))!
       </p>
 
       <div class="box box-note">
@@ -685,7 +698,7 @@
       <figure class="fig-card">
         <div class="fig-pair">
           <div>
-            <span class="fig-sublabel">Original Paper &mdash; Figure 6 (p. 29)</span>
+            <span class="fig-sublabel">Original Paper &mdash; Figure 6 (p. 38)</span>
             <img src="img/paper_fig6.png" alt="Paper Figure 6 delayed gratification William James diagram" />
           </div>
           <div>
@@ -746,7 +759,7 @@
             about aggregating, and has no explicit provision for a cell determining the Algotype of any given neighbor (or
             itself). We conclude that even very simple algorithms can have novel behaviors that are not explicitly encoded
             in their formal policies and are extremely hard to predict ahead of time.&rdquo;
-            <span class="cite">&mdash; Zhang, Goldstein, &amp; Levin (2024), pp. 17&ndash;18</span>
+            <span class="cite">&mdash; Zhang, Goldstein, &amp; Levin (2025), <em>Adaptive Behavior</em> 33(1), p. 43</span>
           </blockquote>
         </div>
         <div class="box box-good">
@@ -765,7 +778,7 @@
 
       <h3>Step 1: Reproducing Figure 8 &mdash; And Plotting What the Paper Left Out</h3>
       <p>
-        The paper only plots the <em>single summary number</em> <code>Aggregation Value</code> over time (Fig. 8A).
+        The paper only plots the <em>single summary number</em> <code>Aggregation Value</code> over time (Fig. 8(a)).
         That tells you tiles of the same type are next to each other more often than 50/50—but it hides <strong>where</strong>
         in the row they are!
       </p>
@@ -792,7 +805,7 @@
       <figure class="fig-card">
         <div class="fig-pair">
           <div>
-            <span class="fig-sublabel">Original Paper &mdash; Figure 8A (p. 33)</span>
+            <span class="fig-sublabel">Original Paper &mdash; Figure 8(a) (p. 42)</span>
             <img src="img/paper_fig8a.png" alt="Paper Figure 8A aggregation curves" />
           </div>
           <div>
@@ -1208,14 +1221,14 @@
       <h3>Anticipating the Defense: Why &ldquo;It&rsquo;s Just a Conceptual Lens&rdquo; Doesn&rsquo;t Rescue These Claims</h3>
       <p>
         Readers familiar with Levin&rsquo;s work will recognize a standard preemptive defense—one the authors already
-        write into page 18 of this very paper:
+        write into page 46 of the published paper:
       </p>
       <blockquote class="quote">
         &ldquo;There is no magic here, of course: everything that happens is, in some way, a consequence of the rules
         being followed&hellip; However, while such behaviors do not contradict the laws of physics of their world and
         can be explained after they are observed, they often require a different set of conceptual tools to effectively
         predict and exploit them than physics and chemistry.&rdquo;
-        <span class="cite">&mdash; Zhang, Goldstein, &amp; Levin (2024), p. 18</span>
+        <span class="cite">&mdash; Zhang, Goldstein, &amp; Levin (2025), <em>Adaptive Behavior</em> 33(1), p. 46</span>
       </blockquote>
       <p>
         This is a classic <strong>motte-and-bailey</strong> move: make headline-grabbing cognitive claims (&ldquo;basal
@@ -1237,7 +1250,7 @@
         </li>
         <li>
           <strong>Even on the one real phenomenon (Algotype Clustering), the cognitive lens fails the authors&rsquo; <em>own</em> pragmatic test.</strong>
-          On pages 18&ndash;19, the paper explicitly argues that cognitive terminology earns its keep by helping us
+          On page 46, the paper explicitly argues that cognitive terminology earns its keep by helping us
           <em>&ldquo;effectively predict and exploit&rdquo;</em> a system. Put both lenses head-to-head on prediction and
           control:
           <ul>
@@ -1250,13 +1263,13 @@
         <li>
           <strong>&ldquo;Minimal cybernetic definitions&rdquo; fail William James&rsquo;s own benchmark—and invite semantic inflation.</strong>
           The paper argues that it defines &ldquo;intelligence&rdquo; minimally after William James (the magnet separated
-          from iron by a wooden barrier in Fig. 6A): the competency to detour around a barrier to reach a goal. Yet
+          from iron by a wooden barrier in Fig. 6(a)): the competency to detour around a barrier to reach a goal. Yet
           Bubble and Insertion sort <em>never</em> detour around a barrier in global inversion space and stop dead at an
           immovable 1D frozen tile—behaving just like James&rsquo;s magnets, not a detouring agent. Stretching words
           like &ldquo;preference,&rdquo; &ldquo;kin affinity,&rdquo; &ldquo;personality,&rdquo; and &ldquo;Delayed
           Gratification&rdquo; until they cover shaken mixed nuts and a parked-tile sieving artifact strips those words
           of scientific discriminating power—while still letting the paper cash in their grand rhetorical weight
-          (&ldquo;philosophy of mind, AI alignment, and human flourishing,&rdquo; p. 20).
+          (&ldquo;philosophy of mind, AI alignment, and human flourishing,&rdquo; p. 47).
         </li>
       </ol>
 
@@ -1290,8 +1303,10 @@
       and
       <a href="https://github.com/craftlinks/levin-sorting-audit/blob/main/audit_other_claims.py" target="_blank" rel="noopener"><code>audit_other_claims.py</code></a>
       (<a href="https://github.com/craftlinks/levin-sorting-audit" target="_blank" rel="noopener">full repository on GitHub</a>).
-      Original figures are reproduced from Zhang, T., Goldstein, A., &amp; Levin, M. (2024),
-      <a href="https://arxiv.org/abs/2401.05375" target="_blank" rel="noopener"><em>arXiv:2401.05375v1</em></a>,
+      Original figures are reproduced from Zhang, T., Goldstein, A., &amp; Levin, M. (2025),
+      <a href="https://journals.sagepub.com/doi/10.1177/10597123241269740" target="_blank" rel="noopener"><em>Adaptive Behavior</em>, 33(1), 25&ndash;54</a>
+      (DOI: <code>10.1177/10597123241269740</code>; preprint
+      <a href="https://arxiv.org/abs/2401.05375" target="_blank" rel="noopener"><em>arXiv:2401.05375</em></a>),
       strictly for scholarly critique and verification.
     </p>
   </div>
