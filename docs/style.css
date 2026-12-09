@@ -38,6 +38,70 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* Top Navigation Bar */
+.site-nav {
+  background: #f3efe6;
+  border-bottom: 1px solid var(--border);
+  padding: 0.7rem 1.5rem;
+}
+
+.site-nav-inner {
+  max-width: 1280px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: 0.86rem;
+}
+
+.breadcrumbs {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--ink-muted);
+}
+
+.breadcrumbs a.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-family: var(--serif);
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+}
+
+.breadcrumbs a.brand:hover {
+  color: var(--crimson);
+  border-bottom-color: var(--crimson);
+}
+
+.brand-mark {
+  width: 24px;
+  height: 24px;
+  display: block;
+  flex-shrink: 0;
+}
+
+.breadcrumbs .sep {
+  color: var(--border-strong);
+}
+
+.nav-ext a {
+  color: var(--ink-muted);
+  text-decoration: none;
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.nav-ext a:hover {
+  color: var(--ink);
+  border-bottom-color: var(--ink);
+}
+
 /* Header / Hero */
 .hero {
   background: linear-gradient(180deg, #f3efe6 0%, var(--bg) 100%);
