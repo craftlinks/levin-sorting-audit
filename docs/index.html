@@ -3,8 +3,21 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
   <link rel="icon" type="image/svg+xml" href="alabs.svg" />
   <title>Sorting Out the Hype: A Code-Level Audit of Zhang, Goldstein, &amp; Levin (2024/2025)</title>
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('craftlinks-theme');
+        if (t === 'dark' || t === 'light') {
+          document.documentElement.setAttribute('data-theme', t);
+        } else if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
+      } catch (e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -21,6 +34,16 @@
     </div>
     <div class="nav-ext">
       <a href="https://github.com/craftlinks/levin-sorting-audit" target="_blank" rel="noopener">GitHub</a>
+      <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Toggle color theme" title="Toggle light/dark theme">
+        <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"></circle>
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+        </svg>
+        <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+        </svg>
+        <span id="theme-label">Theme</span>
+      </button>
     </div>
   </div>
 </nav>
@@ -1330,5 +1353,26 @@
 </footer>
 
 <script src="js/demos.js"></script>
+<script>
+  (function () {
+    var btn = document.getElementById('theme-toggle');
+    var label = document.getElementById('theme-label');
+    function isDark() {
+      return document.documentElement.getAttribute('data-theme') === 'dark';
+    }
+    function sync() {
+      if (label) label.textContent = isDark() ? 'Light' : 'Dark';
+    }
+    sync();
+    if (btn) {
+      btn.addEventListener('click', function () {
+        var next = isDark() ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', next);
+        try { localStorage.setItem('craftlinks-theme', next); } catch (e) {}
+        sync();
+      });
+    }
+  })();
+</script>
 </body>
 </html>
